@@ -1,0 +1,275 @@
+// Counters FC match engine: pitch, counters, ball, physics and events.
+// World units: the pitch is L long (x) and W wide (z). Height is y.
+
+export const L = 1000;
+export const W = 640;
+export const GOAL_HALF = 62;          // goal mouth is W/2 +/- GOAL_HALF
+export const NET_DEPTH = 32;
+export const POST_R = 4;
+export const BOX_D = 165, BOX_HALF = 200;
+export const SIX_D = 55, SIX_HALF = 100;
+export const SPOT_D = 110;
+export const CIRCLE_R = 90;
+export const COUNTER_R = 19;
+export const CURVE_RATE = 0.9; // radians per second at full curve
+export const CURVE_MAX = 0.22; // the most a ball can bend in one shot (about 13 degrees)
+export const BALL_R = 8;
+export const COUNTER_H = 8;
+
+export const MOUTH_A = W / 2 - GOAL_HALF;
+export const MOUTH_B = W / 2 + GOAL_HALF;
+
+// Formation slots: [depth from own goal line as fraction of L, z fraction, position, shirt number]
+export const FORMATIONS = {
+  '4-3-3': [
+    [0.03, 0.5, 'GK', 1],
+    [0.13, 0.15, 'DEF', 2], [0.13, 0.38, 'DEF', 5], [0.13, 0.62, 'DEF', 4], [0.13, 0.85, 'DEF', 3],
+    [0.27, 0.25, 'MID', 8], [0.27, 0.5, 'MID', 6], [0.27, 0.75, 'MID', 10],
+    [0.40, 0.18, 'FWD', 7], [0.42, 0.5, 'FWD', 9], [0.40, 0.82, 'FWD', 11]
+  ],
+  '4-4-2': [
+    [0.03, 0.5, 'GK', 1],
+    [0.13, 0.15, 'DEF', 2], [0.13, 0.38, 'DEF', 5], [0.13, 0.62, 'DEF', 4], [0.13, 0.85, 'DEF', 3],
+    [0.27, 0.12, 'MID', 7], [0.27, 0.38, 'MID', 8], [0.27, 0.62, 'MID', 6], [0.27, 0.88, 'MID', 11],
+    [0.41, 0.36, 'FWD', 9], [0.41, 0.64, 'FWD', 10]
+  ],
+  '4-3-2-1': [
+    [0.03, 0.5, 'GK', 1],
+    [0.13, 0.15, 'DEF', 2], [0.13, 0.38, 'DEF', 5], [0.13, 0.62, 'DEF', 4], [0.13, 0.85, 'DEF', 3],
+    [0.24, 0.25, 'MID', 8], [0.24, 0.5, 'MID', 6], [0.24, 0.75, 'MID', 7],
+    [0.34, 0.34, 'MID', 10], [0.34, 0.66, 'MID', 11],
+    [0.43, 0.5, 'FWD', 9]
+  ],
+  '5-3-2': [
+    [0.03, 0.5, 'GK', 1],
+    [0.12, 0.1, 'DEF', 2], [0.12, 0.3, 'DEF', 5], [0.12, 0.5, 'DEF', 4], [0.12, 0.7, 'DEF', 6], [0.12, 0.9, 'DEF', 3],
+    [0.26, 0.25, 'MID', 8], [0.26, 0.5, 'MID', 7], [0.26, 0.75, 'MID', 10],
+    [0.40, 0.36, 'FWD', 9], [0.40, 0.64, 'FWD', 11]
+  ]
+};
+
+export class Engine {
+  constructor() {
+    this.bodies = [];
+    this.ball = null;
+    this.events = [];
+    this.posts = [
+      { x: 0, z: MOUTH_A }, { x: 0, z: MOUTH_B },
+      { x: L, z: MOUTH_A }, { x: L, z: MOUTH_B }
+    ];
+  }
+
+  // team 0 defends x = 0 and attacks to the right; team 1 defends x = L.
+  buildTeams(teams) {
+    this.bodies = [];
+    let id = 0;
+    teams.forEach((t, ti) => {
+      const slots = FORMATIONS[t.formation];
+      slots.forEach((s, si) => {
+        const player = t.players[si];
+        this.bodies.push({
+          id: id++, kind: 'counter', team: ti, slot: si,
+          num: player.num, name: player.name, pos: s[2],
+          x: 0, z: 0, vx: 0, vz: 0, r: COUNTER_R,
+          m: player.mass || 1, fric: player.fric || 1.7,
+          removed: false, yellow: false, red: false
+        });
+      });
+    });
+    this.ball = { id: id++, kind: 'ball', x: L / 2, z: W / 2, vx: 0, vz: 0, r: BALL_R, m: 0.38, fric: 0.95, removed: false, inGoal: false, outOfPlay: false };
+  }
+
+  counters() { return this.bodies.filter(b => !b.removed); }
+  all() { return [...this.counters(), this.ball]; }
+  byId(id) { return id === this.ball.id ? this.ball : this.bodies.find(b => b.id === id); }
+
+  formationPos(team, formation, slot) {
+    const s = FORMATIONS[formation][slot];
+    const x = team === 0 ? s[0] * L : L - s[0] * L;
+    return { x, z: s[1] * W };
+  }
+
+  resetFormation(teams) {
+    for (const b of this.bodies) {
+      if (b.removed) continue;
+      const p = this.formationPos(b.team, teams[b.team].formation, b.slot);
+      b.x = p.x; b.z = p.z; b.vx = 0; b.vz = 0;
+    }
+    this.placeBall(L / 2, W / 2);
+  }
+
+  placeBall(x, z) {
+    Object.assign(this.ball, { x, z, vx: 0, vz: 0, inGoal: false, outOfPlay: false, spin: 0, turned: 0 });
+    // nudge any counter sitting on the ball spot
+    for (const b of this.counters()) {
+      const d = Math.hypot(b.x - x, b.z - z);
+      const min = b.r + this.ball.r + 6;
+      if (d < min) {
+        const ang = d > 0.01 ? Math.atan2(b.z - z, b.x - x) : Math.PI / 2;
+        b.x = Math.min(L - b.r, Math.max(b.r, x + Math.cos(ang) * min)); b.z = Math.min(W - b.r, Math.max(b.r, z + Math.sin(ang) * min));
+      }
+    }
+  }
+
+  // curve: -1 (bends left) to 1 (bends right), passed to the ball when the pressed counter hits it
+  fire(body, dx, dz, speed, curve = 0) {
+    this.pressedId = body.id;
+    this.curve = curve;
+    this.curveGiven = false;
+    this.ball.spin = 0; this.ball.turned = 0;
+    const len = Math.hypot(dx, dz) || 1;
+    body.vx = dx / len * speed;
+    body.vz = dz / len * speed;
+  }
+
+  settled() {
+    return this.all().every(b => b.vx === 0 && b.vz === 0);
+  }
+
+  snapshot() {
+    const a = this.all();
+    const out = new Float32Array(a.length * 2 + 1);
+    out[0] = a.length;
+    a.forEach((b, i) => { out[1 + i * 2] = b.x; out[2 + i * 2] = b.z; });
+    return { ids: a.map(b => b.id), data: out };
+  }
+
+  step(dt) {
+    const sub = 4;
+    const h = dt / sub;
+    for (let s = 0; s < sub; s++) this.substep(h);
+  }
+
+  substep(h) {
+    const list = this.all();
+    for (const b of list) {
+      if (b.vx === 0 && b.vz === 0) continue;
+      if (b.kind === 'ball' && b.spin) {
+        // swerve: turn the ball's path a little each step, fading as it slows
+        const sp0 = Math.hypot(b.vx, b.vz);
+        if (sp0 > 60 && Math.abs(b.turned) < CURVE_MAX) {
+          const a = b.spin * CURVE_RATE * h * Math.min(1, sp0 / 400);
+          const c = Math.cos(a), sn = Math.sin(a);
+          const vx = b.vx * c - b.vz * sn, vz = b.vx * sn + b.vz * c;
+          b.vx = vx; b.vz = vz;
+          b.turned += a;
+        }
+        b.spin *= Math.exp(-0.9 * h);
+      }
+      b.x += b.vx * h; b.z += b.vz * h;
+      const k = Math.exp(-b.fric * (this.fricMul || 1) * h);
+      b.vx *= k; b.vz *= k;
+      // rolling resistance so things come to a clean stop
+      const sp = Math.hypot(b.vx, b.vz);
+      const drop = (b.kind === 'ball' ? 18 : 30) * h;
+      if (sp <= drop || sp < 3) { b.vx = 0; b.vz = 0; }
+      else { b.vx *= (sp - drop) / sp; b.vz *= (sp - drop) / sp; }
+    }
+    // body vs body
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) this.collide(list[i], list[j]);
+    }
+    // posts
+    for (const b of list) for (const p of this.posts) this.collidePost(b, p);
+    this.walls();
+  }
+
+  collide(a, b) {
+    if ((a.kind === 'ball' && (a.inGoal || a.outOfPlay)) || (b.kind === 'ball' && (b.inGoal || b.outOfPlay))) return;
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const min = a.r + b.r;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= min * min) return;
+    const d = Math.sqrt(d2) || 0.001;
+    const nx = dx / d, nz = dz / d;
+    const overlap = min - d;
+    const ima = 1 / a.m, imb = 1 / b.m;
+    const tot = ima + imb;
+    a.x -= nx * overlap * ima / tot; a.z -= nz * overlap * ima / tot;
+    b.x += nx * overlap * imb / tot; b.z += nz * overlap * imb / tot;
+    const rv = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
+    if (rv >= 0) return;
+    const e = (a.kind === 'ball' || b.kind === 'ball') ? 0.86 : 0.8;
+    const j = -(1 + e) * rv / tot;
+    a.vx -= j * nx * ima; a.vz -= j * nz * ima;
+    b.vx += j * nx * imb; b.vz += j * nz * imb;
+    if (j > 8) this.events.push({ type: 'contact', a: a.id, b: b.id, strength: j });
+    // the pressed counter's first touch on the ball puts the curve on it
+    if (!this.curveGiven && this.curve) {
+      const ball = a.kind === 'ball' ? a : b.kind === 'ball' ? b : null;
+      const other = ball === a ? b : a;
+      if (ball && other.id === this.pressedId) { this.curveGiven = true; ball.spin = this.curve; ball.turned = 0; }
+    }
+  }
+
+  collidePost(b, p) {
+    const dx = b.x - p.x, dz = b.z - p.z;
+    const min = b.r + POST_R;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= min * min) return;
+    const d = Math.sqrt(d2) || 0.001;
+    const nx = dx / d, nz = dz / d;
+    b.x = p.x + nx * min; b.z = p.z + nz * min;
+    const vn = b.vx * nx + b.vz * nz;
+    if (vn < 0) { b.vx -= 1.7 * vn * nx; b.vz -= 1.7 * vn * nz; this.events.push({ type: 'post', id: b.id }); }
+  }
+
+  walls() {
+    const ball = this.ball;
+    const e = 0.72;
+    if (!ball.outOfPlay) {
+      // side walls: the ball always bounces back in
+      if (ball.z < ball.r && !(ball.x < 0 || ball.x > L)) { ball.z = ball.r; if (ball.vz < 0) ball.vz = -ball.vz * e; this.events.push({ type: 'wall' }); }
+      if (ball.z > W - ball.r && !(ball.x < 0 || ball.x > L)) { ball.z = W - ball.r; if (ball.vz > 0) ball.vz = -ball.vz * e; this.events.push({ type: 'wall' }); }
+      for (const side of [0, 1]) {
+        const behind = side === 0 ? ball.x < 0 : ball.x > L;
+        if (!behind) continue;
+        const inMouth = ball.z > MOUTH_A && ball.z < MOUTH_B;
+        if (inMouth || ball.inGoal) {
+          // inside the net
+          const back = side === 0 ? -NET_DEPTH + ball.r : L + NET_DEPTH - ball.r;
+          if (side === 0 && ball.x < back) { ball.x = back; ball.vx = Math.abs(ball.vx) * 0.25; }
+          if (side === 1 && ball.x > back) { ball.x = back; ball.vx = -Math.abs(ball.vx) * 0.25; }
+          if (ball.z < MOUTH_A + ball.r) { ball.z = MOUTH_A + ball.r; ball.vz = Math.abs(ball.vz) * 0.3; }
+          if (ball.z > MOUTH_B - ball.r) { ball.z = MOUTH_B - ball.r; ball.vz = -Math.abs(ball.vz) * 0.3; }
+          const fully = side === 0 ? ball.x < -ball.r : ball.x > L + ball.r;
+          if (fully && !ball.inGoal) {
+            ball.inGoal = true;
+            ball.vx *= 0.4; ball.vz *= 0.4;
+            this.events.push({ type: 'goal', side });
+          }
+        } else {
+          const fully = side === 0 ? ball.x < -ball.r : ball.x > L + ball.r;
+          if (fully) {
+            ball.outOfPlay = true; ball.vx = 0; ball.vz = 0;
+            this.events.push({ type: 'goalkick', side });
+          }
+        }
+      }
+    }
+    // only the pressed counter may leave the pitch; keepers and any counter that was knocked stop at the line
+    for (const b of this.counters()) {
+      if (b.pos === 'GK' || b.id !== this.pressedId) {
+        if (b.x < b.r) { b.x = b.r; if (b.vx < 0) b.vx = 0; }
+        if (b.x > L - b.r) { b.x = L - b.r; if (b.vx > 0) b.vx = 0; }
+        if (b.z < b.r) { b.z = b.r; if (b.vz < 0) b.vz = 0; }
+        if (b.z > W - b.r) { b.z = W - b.r; if (b.vz > 0) b.vz = 0; }
+        continue;
+      }
+      const out = b.x < -b.r || b.x > L + b.r || b.z < -b.r || b.z > W + b.r;
+      if (!out) continue;
+      const x = Math.min(L - b.r - 4, Math.max(b.r + 4, b.x));
+      const z = Math.min(W - b.r - 4, Math.max(b.r + 4, b.z));
+      this.events.push({ type: 'out', id: b.id, x, z });
+      b.x = x; b.z = z; b.vx = 0; b.vz = 0;
+    }
+  }
+
+  takeEvents() { const e = this.events; this.events = []; return e; }
+
+  inBox(team, x, z) {
+    // team's own penalty box
+    const zIn = z > W / 2 - BOX_HALF && z < W / 2 + BOX_HALF;
+    return zIn && (team === 0 ? x < BOX_D : x > L - BOX_D);
+  }
+}

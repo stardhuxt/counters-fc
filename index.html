@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0D1F17">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Counters FC: dining hall football</title>
+<meta name="claude:search" content="Counters FC is a two-player football game played with bottle tops on a 3D stadium pitch. Players tap a counter, aim, and pull a pinball-style spring to flick it at the ball, with fouls, cards, penalties, half time and shootouts. It resembles table football, flick football and Subbuteo.">
+<meta name="description" content="Counters FC brings back the bottle-top football Ghanaian children played on dining hall tables. Tap a counter, pull the spring, score.">
+<meta property="og:title" content="Counters FC">
+<meta property="og:description" content="Dining hall football, back on the table. Bottle-top football from Ghana.">
+<meta property="og:image" content="/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game" aria-label="Match pitch"></canvas>
+
+<!-- Match HUD -->
+<div id="hud" class="hidden">
+  <button id="pauseBtn" class="hudbox iconbtn" aria-label="Pause"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+  <div id="scorebox" class="hudbox">
+    <span class="badge" id="badgeA">KF</span>
+    <span id="score">0 : 0</span>
+    <span class="badge away" id="badgeB">AK</span>
+    <span class="sep"></span>
+    <span class="clock"><span id="halfLabel">1ST HALF</span><b id="clock">2:30</b></span>
+  </div>
+  <div id="foulbox" class="hudbox"><span class="lbl">FOULS</span><span id="foulsA" class="dots"></span><span class="sep small"></span><span id="foulsB" class="dots"></span></div>
+  <div id="turnbox" class="hudbox">
+    <span id="turnName">YOUR TURN</span>
+    <span class="turnline"><span id="turnPresses"></span><span>Press in</span><b id="turnTimer">20s</b></span>
+    <span class="tbar"><span id="turnBar"></span></span>
+  </div>
+  <div id="plunger" class="hudbox disabled">
+    <span class="lbl">PULL</span>
+    <svg width="12" height="10" viewBox="0 0 12 10" aria-hidden="true"><path d="M1 1l5 7 5-7" fill="none" stroke="#A9BDB2" stroke-width="2"/></svg>
+    <div id="track">
+      <div id="trackShade"></div>
+      <svg id="spring" viewBox="0 0 16 132" preserveAspectRatio="none" aria-hidden="true"><path d="M8 0 L14 6 L2 14 L14 22 L2 30 L14 38 L2 46 L14 54 L2 62 L14 70 L2 78 L14 86 L2 94 L14 102 L2 110 L14 118 L8 126 L8 132" fill="none" stroke="#E9EEF0" stroke-width="2"/></svg>
+      <div id="knob" role="slider" aria-label="Spring plunger: pull down and let go to press" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0"></div>
+    </div>
+    <b id="powerPct">0%</b>
+    <span class="hint">Push to top to cancel</span>
+  </div>
+  <div id="curve" class="hudbox disabled">
+    <span class="lbl">CURVE</span>
+    <div id="curveTrack" role="slider" aria-label="Curve: drag left or right" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+      <i class="mid"></i><span id="curveBall"></span>
+    </div>
+    <b id="curveVal">Straight</b>
+  </div>
+  <div id="chip" class="hudbox">
+    <span id="chipCap" class="cap small">9</span>
+    <span class="chiptext"><b id="chipName">Tap one of your counters</b><span id="chipHint">Tap a counter, aim, pull the spring, let go.</span></span>
+  </div>
+  <div id="call" class="hidden"><span id="callTitle">FOUL!</span><span id="callText"></span></div>
+  <div id="replayTag" class="hudbox hidden"><span class="dot"></span><b>INSTANT REPLAY</b><span>plays once</span><button id="skipReplay" class="pill gold">Skip</button></div>
+</div>
+
+<!-- Penalty controls -->
+<div id="penUI" class="hidden">
+  <div id="penTop" class="hudbox"><span class="gold small" id="penTitle">PENALTY</span><b id="penScore">0 : 0</b></div>
+  <div id="penTimer" class="hudbox"><span>Choose in</span><b id="penTime">10s</b></div>
+  <div id="penInfo" class="hudbox"><b id="penWho">Kicker</b><span id="penHelp">Pick a side.</span></div>
+  <div id="penSides" class="hudbox seggroup">
+    <button data-side="0">Left</button><button data-side="1">Middle</button><button data-side="2">Right</button>
+  </div>
+</div>
+
+<!-- Screens -->
+<section id="home" class="screen hero">
+  <div class="decor"></div>
+  <div class="topbar">
+    <div class="brand"><span class="cap" style="--c:#F2B632;color:#0D1F17">C</span><b>Counters FC</b></div>
+    <button class="iconbtn boxed" data-go="settings" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
+  </div>
+  <div class="homegrid">
+    <div class="homeleft">
+      <div class="caprow"><span class="cap" style="--c:#1E7A4C">9</span><span class="cap" style="--c:#C8402E">4</span><span class="cap" style="--c:#F2B632;color:#0D1F17">10</span><span class="cap" style="--c:#2F5FA8">7</span><span class="cap" style="--c:#1E7A4C">1</span></div>
+      <h1>COUNTERS FC</h1>
+      <p class="muted">Dining hall football, back on the table.</p>
+      <button class="bigbtn" data-mode="dininghall">PLAY</button>
+    </div>
+    <div class="tiles">
+      <button class="tile" data-mode="dininghall"><b>Dining Hall Match</b><span>Two players, one phone</span></button>
+      <button class="tile" disabled><b>Vs Computer</b><span>Beginner, Amateur, Professional</span><em>Next build</em></button>
+      <button class="tile" disabled><b>Training</b><span>Drills that earn XP</span><em>Coming soon</em></button>
+      <button class="tile" data-mode="shootout"><b>Penalty Shootout</b><span>Five kicks each</span></button>
+    </div>
+  </div>
+</section>
+
+<section id="setup" class="screen hidden">
+  <div class="decor"></div>
+  <div class="setupgrid">
+    <div class="setupleft">
+      <div class="titlerow"><button class="iconbtn boxed" data-go="home" aria-label="Back"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><h2>Choose your stadium</h2></div>
+      <div id="stadiums" class="stadiums"></div>
+    </div>
+    <div class="panel setupright">
+      <div id="typeBlock">
+        <span class="lbl">MATCH TYPE</span>
+        <div class="row"><span class="rowlbl">Timed</span><div class="pills" id="timedPills"></div></div>
+        <div class="row"><span class="rowlbl">First to</span><div class="pills" id="firstPills"></div></div>
+        <div class="row"><span class="rowlbl">Weather</span><div class="pills" id="weatherPills"></div></div>
+      </div>
+      <span class="tiny muted">Tap the colour square to change a team's counters.</span>
+      <div class="teamsetup">
+        <div class="teamrow"><button class="swatch" id="colA" type="button"></button><input id="nameA" maxlength="18" aria-label="Team A name"><select id="formA" aria-label="Team A formation"></select></div>
+        <div class="teamrow"><button class="swatch" id="colB" type="button"></button><input id="nameB" maxlength="18" aria-label="Team B name"><select id="formB" aria-label="Team B formation"></select></div>
+      </div>
+      <button class="bigbtn" id="toPrematch">KICK OFF</button>
+    </div>
+  </div>
+</section>
+
+<section id="prematch" class="screen hidden">
+  <div class="decor"></div>
+  <div class="pmhead"><div><span class="lbl">MATCH PREVIEW</span><h2 id="pmStadium">Baba Yara Sports Stadium, Kumasi</h2></div><span class="tag" id="pmInfo"></span></div>
+  <div class="pmteams">
+    <div class="panel pmteam" id="pmA"></div>
+    <div class="pmvs"><b>VS</b><span class="coin" id="coin">A</span><span class="tiny" id="coinText">Coin toss</span></div>
+    <div class="panel pmteam" id="pmB"></div>
+  </div>
+  <div class="pmfoot"><button class="obtn" data-go="setup">Change setup</button><span class="muted small">Tap a counter, aim, pull the spring, let go.</span><button class="bigbtn" id="kickoffBtn">KICK OFF</button></div>
+</section>
+
+<section id="halftime" class="screen hidden overlay">
+  <div class="decor"></div>
+  <div class="htgrid">
+    <div class="htleft">
+      <span class="lbl" id="htStadium"></span>
+      <h1 class="gold">HALF TIME</h1>
+      <div class="bigscore" id="htScore"></div>
+      <span class="small" id="htGoals"></span>
+      <div class="note">Both teams go back to their starting formation for the second half. Fouls go back to zero.</div>
+      <button class="bigbtn" id="startSecond">START 2ND HALF</button>
+    </div>
+    <div class="panel htstats"><span class="lbl">FIRST HALF STATS</span><div id="htStats"></div></div>
+  </div>
+</section>
+
+<section id="fulltime" class="screen hidden overlay">
+  <div class="decor"></div>
+  <div class="fthead"><div><span class="lbl" id="ftStadium"></span><h1 class="gold" id="ftTitle">FULL TIME</h1></div><b class="bigscore" id="ftScore"></b></div>
+  <div class="ftgrid">
+    <div class="panel"><span class="lbl">GOALS</span><div id="ftGoals" class="small"></div></div>
+    <div class="panel motm"><span class="lbl gold">MAN OF THE MATCH</span><span class="cap big" id="motmCap">9</span><b id="motmName"></b><span class="small muted" id="motmText"></span></div>
+    <div class="panel"><span class="lbl">MATCH STATS</span><div id="ftStats"></div></div>
+  </div>
+  <div class="ftfoot"><button class="obtn" data-go="home">Home</button><span class="flex"></span><button class="bigbtn" id="playAgain">PLAY AGAIN</button></div>
+</section>
+
+<section id="draw" class="screen hidden overlay center">
+  <div class="panel drawbox">
+    <span class="lbl">FULL TIME</span>
+    <h1 class="gold">IT'S A DRAW</h1>
+    <b class="bigscore" id="drawScore"></b>
+    <span class="muted">How do you want to finish? Both players must agree.</span>
+    <div class="drawbtns">
+      <button class="choice gold" id="drawPens"><b>PENALTY SHOOTOUT</b><span>Five kicks each from the penalty spot</span></button>
+      <button class="choice" id="drawEnd"><b>END AS A DRAW</b><span id="drawEndText">The result stays</span></button>
+    </div>
+  </div>
+</section>
+
+<section id="pass" class="screen hidden overlay center">
+  <div class="panel drawbox">
+    <span class="lbl">PENALTY</span>
+    <h1 class="gold" id="passTitle">PASS THE PHONE</h1>
+    <span class="muted" id="passText">The kick is chosen and hidden.</span>
+    <button class="bigbtn" id="passReady">I'M THE KEEPER, READY</button>
+  </div>
+</section>
+
+<section id="pause" class="screen hidden overlay center">
+  <div class="panel drawbox">
+    <h1 class="gold">PAUSED</h1>
+    <button class="bigbtn" id="resumeBtn">RESUME</button>
+    <div class="drawbtns">
+      <button class="obtn" id="pauseSettings">Settings</button>
+      <button class="obtn" id="quitBtn">Quit match</button>
+    </div>
+  </div>
+</section>
+
+<section id="settings" class="screen hidden overlay">
+  <div class="decor"></div>
+  <div class="titlerow"><button class="iconbtn boxed" id="settingsBack" aria-label="Back"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><h2>Settings</h2></div>
+  <div class="setcols">
+    <div class="panel">
+      <span class="lbl">PRESSER</span>
+      <label class="setrow" for="sens"><span>Presser sensitivity</span><b id="sensVal">7</b></label>
+      <input id="sens" type="range" min="1" max="10" step="1">
+      <div class="ends"><span>Gentle: pull further for full power</span><span>Sharp</span></div>
+      <label class="toggle"><span>Show aim line</span><input type="checkbox" id="aimToggle"><i></i></label>
+      <label class="toggle"><span>Vibrate on press</span><input type="checkbox" id="vibToggle"><i></i></label>
+    </div>
+    <div class="panel">
+      <span class="lbl">SOUND</span>
+      <label class="setrow" for="sfx"><span>Sound effects</span><b id="sfxVal">80%</b></label>
+      <input id="sfx" type="range" min="0" max="100" step="5">
+      <label class="toggle"><span>Crowd noise</span><input type="checkbox" id="crowdToggle"><i></i></label>
+    </div>
+    <div class="panel">
+      <span class="lbl">ABOUT THIS BUILD</span>
+      <p class="small muted">Build 1: two-player matches and penalty shootouts on one device. Next builds add the computer opponent, squads with upgrades, accounts that save your progress, and training.</p>
+    </div>
+  </div>
+</section>
+
+<div id="rotate"><div><b>Turn your phone sideways</b><span>Counters FC is played in landscape.</span></div></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
