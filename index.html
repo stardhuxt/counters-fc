@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#0D1F17">
+<meta name="theme-color" content="#0A1238">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Counters FC: dining hall football</title>
@@ -16,7 +16,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Lilita+One&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -88,16 +88,16 @@
   </div>
   <div class="homegrid">
     <div class="homeleft">
-      <div class="caprow"><span class="cap" style="--c:#1E7A4C">9</span><span class="cap" style="--c:#C8402E">4</span><span class="cap" style="--c:#F2B632;color:#0D1F17">10</span><span class="cap" style="--c:#2F5FA8">7</span><span class="cap" style="--c:#1E7A4C">1</span></div>
-      <h1>COUNTERS FC</h1>
-      <p class="muted">Dining hall football, back on the table.</p>
-      <button class="bigbtn" data-mode="dininghall">PLAY</button>
+      <p class="hello">Akwaaba! Ready for a match?</p>
+      <h1 class="logo3d" aria-label="Counters FC"><span class="l1">COUNTERS</span><span class="l2">FC</span></h1>
+      <div class="metalrow" aria-hidden="true"><span class="metal red">10</span><span class="ballart"></span><span class="metal blue">9</span></div>
+      <button class="bigbtn glow" data-mode="dininghall">PLAY NOW</button>
     </div>
     <div class="tiles">
-      <button class="tile" data-mode="dininghall"><b>Dining Hall Match</b><span>Two players, one phone</span></button>
-      <button class="tile" data-mode="cpu"><b>Vs Computer</b><span>Beginner, Amateur, Professional</span></button>
-      <button class="tile" disabled><b>Online Play</b><span>Friends on the same Wi-Fi</span><em>Coming soon</em></button>
-      <button class="tile" data-mode="shootout"><b>Penalty Shootout</b><span>Five kicks each</span></button>
+      <button class="tile t-hall" data-mode="dininghall"><span class="ticon"><svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="50" rx="24" ry="6" fill="rgba(0,0,0,.25)"/><circle cx="24" cy="34" r="14" fill="#fff" opacity=".95"/><circle cx="24" cy="34" r="10" fill="#1E9A5A"/><circle cx="42" cy="28" r="12" fill="#fff" opacity=".95"/><circle cx="42" cy="28" r="8.5" fill="#E8402E"/><circle cx="20" cy="30" r="3" fill="#fff" opacity=".6"/><circle cx="38" cy="25" r="2.5" fill="#fff" opacity=".6"/></svg></span><b>Dining Hall Match</b><span>Two players, one phone</span></button>
+      <button class="tile t-cpu" data-mode="cpu"><span class="ticon"><svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="54" rx="20" ry="5" fill="rgba(0,0,0,.25)"/><rect x="14" y="16" width="36" height="32" rx="10" fill="#fff"/><rect x="19" y="22" width="26" height="16" rx="6" fill="#2B2F7A"/><circle cx="26" cy="30" r="3.5" fill="#5EF2FF"/><circle cx="38" cy="30" r="3.5" fill="#5EF2FF"/><rect x="29" y="8" width="6" height="8" rx="3" fill="#fff"/><circle cx="32" cy="7" r="4" fill="#FFD23F"/><rect x="24" y="41" width="16" height="3" rx="1.5" fill="#B9BEE8"/></svg></span><b>Vs Computer</b><span>Beginner, Amateur, Professional</span></button>
+      <button class="tile t-online" disabled><span class="ticon"><svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="54" rx="20" ry="5" fill="rgba(0,0,0,.25)"/><path d="M10 26a32 32 0 0 1 44 0" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round"/><path d="M18 34a20 20 0 0 1 28 0" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round" opacity=".85"/><circle cx="32" cy="44" r="6" fill="#FFD23F"/></svg></span><b>Online Play</b><span>Friends on the same Wi-Fi</span><em>Coming soon</em></button>
+      <button class="tile t-pens" data-mode="shootout"><span class="ticon"><svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="55" rx="24" ry="5" fill="rgba(0,0,0,.25)"/><path d="M8 48V16h48v32" stroke="#fff" stroke-width="5" fill="none" stroke-linejoin="round"/><path d="M12 20h40M12 28h40M12 36h40M20 18v30M32 18v30M44 18v30" stroke="#fff" stroke-width="1.5" opacity=".5"/><circle cx="40" cy="44" r="8" fill="#fff"/><path d="M40 38l4 3-1.5 5h-5L36 41z" fill="#1A1A2E"/></svg></span><b>Penalty Shootout</b><span>Five kicks each</span></button>
     </div>
   </div>
 </section>

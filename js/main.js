@@ -742,15 +742,23 @@ function resolveShot() {
   if (shot.foul) {
     const me = E.byId(shot.pressed);
     st[team][M.half - 1].fouls++;
-    if (E.inBox(team, shot.foul.x, shot.foul.z)) {
+    // every contact foul counts towards the three fouls in a half
+    M.fouls[team]++;
+    if (M.fouls[team] >= 3) {
+      M.fouls[team] = 0;
       penaltyFor = opp;
-      queueCall('PENALTY!', `${label(me)} hit an opponent before the ball, inside the 18-yard box.`, 'orange');
+      if (me.pos === 'GK') queueCall('PENALTY', `Third foul this half by ${M.teams[team].name}. Goalkeepers do not get cards. ${M.teams[opp].name} take a penalty.`, 'orange');
+      else if (M.half === 1 && !me.yellow) { me.yellow = true; queueCall('PENALTY + YELLOW', `Third foul this half. ${label(me)} is booked. ${M.teams[opp].name} take a penalty.`, 'gold'); }
+      else { me.removed = true; queueCall('PENALTY + RED', `${M.half === 1 ? 'Second yellow card' : 'Third foul of the second half'}. ${label(me)} is sent off. ${M.teams[opp].name} take a penalty.`, 'red'); }
+    } else if (E.inBox(team, shot.foul.x, shot.foul.z)) {
+      penaltyFor = opp;
+      queueCall('PENALTY!', `${label(me)} hit an opponent before the ball, inside the 18-yard box. Fouls this half: ${M.fouls[team]} of 3.`, 'orange');
     } else if (opp === 0 ? shot.foul.x > L * 2 / 3 : shot.foul.x < L / 3) {
       freeKick = { x: shot.foul.x, z: shot.foul.z };
-      queueCall('FREE KICK', `${label(me)} hit an ${M.teams[opp].name} counter before the ball, near goal. ${M.teams[team].name} set a wall.`, 'orange');
+      queueCall('FREE KICK', `${label(me)} hit an ${M.teams[opp].name} counter before the ball, near goal. ${M.teams[team].name} set a wall. Fouls this half: ${M.fouls[team]} of 3.`, 'orange');
     } else {
       twoPresses = true;
-      queueCall('FOUL!', `${label(me)} hit an ${M.teams[opp].name} counter before the ball. ${M.teams[opp].name} get 2 presses.`, 'orange');
+      queueCall('FOUL!', `${label(me)} hit an ${M.teams[opp].name} counter before the ball. ${M.teams[opp].name} get 2 presses. Fouls this half: ${M.fouls[team]} of 3.`, 'orange');
     }
   }
   // stats

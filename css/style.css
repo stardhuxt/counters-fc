@@ -261,3 +261,85 @@ input[type=range]{width:100%;accent-color:var(--gold)}
 #chipName{font-size:12px}
 #chipHint{font-size:10.5px}
 @media (max-height:420px){#curve{width:78px;padding:4px 5px 5px}#curveTrack{height:22px}#curveBall{width:18px;height:18px;left:calc(50% - 9px)}}
+
+/* =========================================================
+   THEME 2: floodlit night, glass panels, bold game buttons
+   ========================================================= */
+:root{
+  --bg:#0A1238; --panel:rgba(22,32,86,.72); --panel2:rgba(34,48,118,.62); --line:rgba(150,170,255,.22);
+  --text:#F5F7FF; --muted:#AEB8E6; --gold:#FFC83D; --gold-dark:#C77C10; --hot:#FF4D3D; --sky:#2F6BFF; --mint:#2FE0A0;
+}
+html,body{background:var(--bg)}
+.screen{background:
+  radial-gradient(ellipse 60% 55% at 15% -5%,rgba(255,200,61,.22),transparent 70%),
+  radial-gradient(ellipse 55% 60% at 95% 0%,rgba(140,80,255,.32),transparent 70%),
+  radial-gradient(ellipse 90% 60% at 50% 125%,rgba(47,107,255,.45),transparent 70%),
+  linear-gradient(160deg,#141B52 0%,#0A1238 55%,#070C28 100%)}
+.screen.center{background:rgba(5,8,30,.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.decor{opacity:.55}
+.decor::after{background:linear-gradient(90deg,#E8402E,#FFC83D,#1E9A5A,#2F6BFF)}
+.panel,.setupright,.pmcard,.htcard{background:var(--panel);border:1px solid var(--line);box-shadow:0 14px 40px rgba(0,0,10,.45),inset 0 1px 0 rgba(255,255,255,.08);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.iconbtn.boxed{background:var(--panel2);border:1px solid var(--line)}
+h1,h2{font-family:'Lilita One','Archivo Black',sans-serif;letter-spacing:.03em}
+.lbl{color:#C9D2FF}
+
+/* game buttons: glossy with a thick bottom edge */
+.bigbtn{background:linear-gradient(180deg,#FFE27A 0%,#FFC83D 45%,#FFA51F 100%);color:#3A1E00;font-family:'Lilita One',sans-serif;letter-spacing:.06em;font-size:22px;border-radius:18px;box-shadow:0 6px 0 #B5650A,0 12px 24px rgba(255,160,30,.35),inset 0 2px 0 rgba(255,255,255,.7)}
+.bigbtn:active{box-shadow:0 2px 0 #B5650A,0 6px 12px rgba(255,160,30,.3),inset 0 2px 0 rgba(255,255,255,.7)}
+.bigbtn.glow{animation:pulseglow 2.2s ease-in-out infinite}
+@keyframes pulseglow{50%{box-shadow:0 6px 0 #B5650A,0 12px 34px rgba(255,190,60,.65),inset 0 2px 0 rgba(255,255,255,.7)}}
+.obtn{border:1px solid var(--line);background:rgba(255,255,255,.06)}
+.pill{border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--text)}
+.pill.on{background:linear-gradient(180deg,#FFE27A,#FFB32A);color:#3A1E00;border-color:transparent;font-weight:800;box-shadow:0 3px 0 #B5650A}
+.smallbtn{background:linear-gradient(180deg,#FFE27A,#FFB32A);box-shadow:0 3px 0 #B5650A}
+
+/* home */
+#home.hero{background:linear-gradient(90deg,rgba(8,12,44,.92) 0%,rgba(10,18,56,.72) 40%,rgba(10,18,56,.15) 64%,rgba(10,18,56,.35) 100%)}
+.hello{margin:0;font-weight:700;font-size:14px;color:#FFE27A;letter-spacing:.02em}
+.logo3d{display:flex;flex-direction:column;line-height:.86;font-family:'Lilita One',sans-serif;font-weight:400;margin:2px 0 4px;transform:rotate(-3deg);transform-origin:left center}
+.logo3d .l1{font-size:clamp(40px,8.4vw,74px);color:#fff;
+  text-shadow:0 1px 0 #DDE4FF,0 2px 0 #2F6BFF,0 3px 0 #2A60EA,0 4px 0 #2556D6,0 5px 0 #204CC0,0 6px 0 #1B42AA,0 7px 0 #163894,0 10px 14px rgba(0,0,0,.55)}
+.logo3d .l2{font-size:clamp(46px,9.6vw,86px);color:#FFD23F;margin-left:.2em;
+  text-shadow:0 1px 0 #FFE98C,0 2px 0 #E8402E,0 3px 0 #D93A29,0 4px 0 #C93425,0 5px 0 #B82E21,0 6px 0 #A6281C,0 7px 0 #932218,0 10px 14px rgba(0,0,0,.55)}
+.metalrow{display:flex;align-items:center;gap:12px}
+.metal{width:54px;height:54px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-family:'Lilita One',sans-serif;font-size:20px;color:#FFD23F;text-shadow:0 2px 0 rgba(0,0,0,.6);
+  background:radial-gradient(circle at 50% 45%,#1B1F3A 0 44%,transparent 45%),repeating-conic-gradient(var(--m1) 0 8deg,var(--m2) 8deg 14deg);
+  box-shadow:0 5px 0 var(--m3),0 10px 16px rgba(0,0,0,.5),inset 0 0 0 3px rgba(255,255,255,.35)}
+.metal.red{--m1:#FF6B5B;--m2:#B5221A;--m3:#6E120D}
+.metal.blue{--m1:#6FA2FF;--m2:#1C46B8;--m3:#0E2466}
+.ballart{width:30px;height:30px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff 0 30%,#DCE3F5 60%,#9AA6C8 100%);box-shadow:0 5px 10px rgba(0,0,0,.45);position:relative}
+.ballart::after{content:'';position:absolute;left:10px;top:9px;width:11px;height:11px;background:#1A1F3A;clip-path:polygon(50% 0,100% 38%,82% 100%,18% 100%,0 38%)}
+.homeleft .bigbtn{width:min(280px,100%);margin-top:4px}
+.tiles{gap:10px}
+.tile{min-height:104px;padding:12px 12px 12px;border:1px solid rgba(255,255,255,.18);box-shadow:0 10px 24px rgba(0,0,20,.4),inset 0 1px 0 rgba(255,255,255,.3);overflow:hidden;color:#fff}
+.tile b{font-family:'Lilita One',sans-serif;font-weight:400;font-size:17px;letter-spacing:.02em;text-shadow:0 2px 0 rgba(0,0,0,.25)}
+.tile span{color:rgba(255,255,255,.85)}
+.tile .ticon{position:absolute;right:-6px;top:-6px;width:56px;height:56px;filter:drop-shadow(0 4px 6px rgba(0,0,0,.3))}
+.tile .ticon svg{width:100%;height:100%}
+.tile b,.tile>span:not(.ticon){position:relative;z-index:1;max-width:calc(100% - 34px)}
+.t-hall{background:linear-gradient(145deg,#2FE0A0 0%,#13A86E 55%,#0B7A50 100%)}
+.t-cpu{background:linear-gradient(145deg,#9C6BFF 0%,#6A3FE0 55%,#4523B0 100%)}
+.t-online{background:linear-gradient(145deg,#5FB4FF 0%,#2F6BFF 55%,#1C44C0 100%)}
+.t-pens{background:linear-gradient(145deg,#FFB35C 0%,#FF6B3D 55%,#D9402A 100%)}
+.tile:disabled{opacity:.72;filter:saturate(.7)}
+.tile em{background:rgba(0,0,0,.35);color:#fff;z-index:1}
+.tile:not(:disabled):active{transform:translateY(2px)}
+
+/* setup and other panels */
+.stad{background:rgba(255,255,255,.06);border:2px solid rgba(255,255,255,.08)}
+.stad.on{background:rgba(255,200,61,.14);border-color:var(--gold)}
+.stad .th{border-radius:10px;overflow:hidden}
+input,select{background:rgba(255,255,255,.07)!important;border:1px solid var(--line)!important;color:var(--text)!important}
+select option{background:#141B52}
+
+/* in-match HUD: glass */
+.hudbox{background:rgba(12,18,58,.78);border:1px solid rgba(150,170,255,.2);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#callTitle{font-family:'Lilita One','Archivo Black',sans-serif;letter-spacing:.04em}
+#call{border:2px solid rgba(255,255,255,.55)}
+#home.hero .tile{backdrop-filter:none;-webkit-backdrop-filter:none}
+#home.hero .tile.t-hall{background:linear-gradient(145deg,#2FE0A0 0%,#13A86E 55%,#0B7A50 100%)}
+#home.hero .tile.t-cpu{background:linear-gradient(145deg,#9C6BFF 0%,#6A3FE0 55%,#4523B0 100%)}
+#home.hero .tile.t-online{background:linear-gradient(145deg,#5FB4FF 0%,#2F6BFF 55%,#1C44C0 100%)}
+#home.hero .tile.t-pens{background:linear-gradient(145deg,#FFB35C 0%,#FF6B3D 55%,#D9402A 100%)}
+.bigbtn{white-space:nowrap}
+.brand b{font-family:'Lilita One',sans-serif;font-weight:400;font-size:18px;letter-spacing:.03em}

@@ -257,21 +257,13 @@ export class Engine {
         }
       }
     }
-    // only the pressed counter may leave the pitch; keepers and any counter that was knocked stop at the line
+    // every counter bounces off the edges of the pitch, just like the ball (none can leave it)
+    const ce = 0.55;
     for (const b of this.counters()) {
-      if (b.pos === 'GK' || b.id !== this.pressedId) {
-        if (b.x < b.r) { b.x = b.r; if (b.vx < 0) b.vx = 0; }
-        if (b.x > L - b.r) { b.x = L - b.r; if (b.vx > 0) b.vx = 0; }
-        if (b.z < b.r) { b.z = b.r; if (b.vz < 0) b.vz = 0; }
-        if (b.z > W - b.r) { b.z = W - b.r; if (b.vz > 0) b.vz = 0; }
-        continue;
-      }
-      const out = b.x < -b.r || b.x > L + b.r || b.z < -b.r || b.z > W + b.r;
-      if (!out) continue;
-      const x = Math.min(L - b.r - 4, Math.max(b.r + 4, b.x));
-      const z = Math.min(W - b.r - 4, Math.max(b.r + 4, b.z));
-      this.events.push({ type: 'out', id: b.id, x, z });
-      b.x = x; b.z = z; b.vx = 0; b.vz = 0;
+      if (b.x < b.r) { b.x = b.r; if (b.vx < 0) b.vx = -b.vx * ce; }
+      if (b.x > L - b.r) { b.x = L - b.r; if (b.vx > 0) b.vx = -b.vx * ce; }
+      if (b.z < b.r) { b.z = b.r; if (b.vz < 0) b.vz = -b.vz * ce; }
+      if (b.z > W - b.r) { b.z = W - b.r; if (b.vz > 0) b.vz = -b.vz * ce; }
     }
   }
 
