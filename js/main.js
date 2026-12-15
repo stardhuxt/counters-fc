@@ -1914,7 +1914,8 @@ async function openProfile() {
 
 // online play needs an account, so wins and head-to-head can be kept
 function onlineGate() {
-  const need = accountsReady() && !ACC.me;
+  const localTest = location.hostname === 'localhost' && /local/.test(location.search);
+  const need = accountsReady() && !ACC.me && !localTest;
   $('onCreate').disabled = need; $('onJoin').disabled = need;
   $('onName').disabled = !!ACC.me;
   if (need && !NET) netStatus('Log in (or sign up) to play online. Your wins and head-to-head records are saved to your account.', 'bad');
@@ -1923,6 +1924,7 @@ function onlineGate() {
 if (accountsReady()) {
   initAccounts().then(u => {
     let guest = false; try { guest = localStorage.getItem('cfc-guest') === '1'; } catch (e) { /* storage unavailable */ }
+    if (location.hostname === 'localhost' && !/login/.test(location.search)) guest = true;   // local test runs skip the login screen
     if (!u && !guest && !M && !$('home').classList.contains('hidden')) { setTab(false); showScreen('account'); }
     refreshMe();
   }).catch(() => refreshMe());

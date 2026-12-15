@@ -23,7 +23,7 @@ export async function initAccounts() {
 
 async function loadProfile(session) {
   if (!session) { me = null; return; }
-  const { data } = await sb.from('profiles').select('id, game_name, avatar').eq('id', session.user.id).maybeSingle();
+  const { data } = await sb.from('game_profiles').select('id, game_name, avatar').eq('id', session.user.id).maybeSingle();
   me = data || null;
 }
 
@@ -34,7 +34,7 @@ export function checkName(n) {
 }
 
 export async function nameTaken(n) {
-  const { data, error } = await sb.from('profiles').select('id').ilike('game_name', n.replace(/[%_]/g, m => '\\' + m)).limit(1);
+  const { data, error } = await sb.from('game_profiles').select('id').ilike('game_name', n.replace(/[%_]/g, m => '\\' + m)).limit(1);
   if (error) throw new Error('Could not reach the game server. Check your internet.');
   return data.length > 0;
 }
@@ -44,7 +44,7 @@ export async function signUp({ email, password, gameName, avatar }) {
   if (bad) throw new Error(bad);
   if (password.length < 8) throw new Error('Use a password of at least 8 characters.');
   if (await nameTaken(gameName)) throw new Error('That game name is taken. Try another.');
-  const { data, error } = await sb.auth.signUp({ email, password, options: { data: { game_name: gameName, avatar }, emailRedirectTo: location.origin } });
+  const { data, error } = await sb.auth.signUp({ email, password, options: { data: { app: 'counters', game_name: gameName, avatar }, emailRedirectTo: location.origin } });
   if (error) throw new Error(friendly(error.message));
   return { needsConfirm: !data.session };
 }
@@ -72,7 +72,7 @@ export async function signOut() { if (sb) await sb.auth.signOut(); me = null; ch
 
 export async function setAvatar(avatar) {
   if (!me) return;
-  const { error } = await sb.from('profiles').update({ avatar }).eq('id', me.id);
+  const { error } = await sb.from('game_profiles').update({ avatar }).eq('id', me.id);
   if (!error) { me.avatar = avatar; changed(); }
 }
 
@@ -82,7 +82,7 @@ export async function saveMatch({ guestId, hostGoals, guestGoals, pensHost, pens
   let winner = null;
   if (hostGoals !== guestGoals) winner = hostGoals > guestGoals ? me.id : guestId;
   else if (pensHost != null && pensHost !== pensGuest) winner = pensHost > pensGuest ? me.id : guestId;
-  await sb.from('matches').insert({ host_id: me.id, guest_id: guestId, host_goals: hostGoals, guest_goals: guestGoals, pens_host: pensHost, pens_guest: pensGuest, winner });
+  await sb.from('game_matches').insert({ host_id: me.id, guest_id: guestId, host_goals: hostGoals, guest_goals: guestGoals, pens_host: pensHost, pens_guest: pensGuest, winner });
 }
 
 function tally(rows, myId) {
@@ -92,22 +92,22 @@ function tally(rows, myId) {
 }
 export async function myRecord() {
   if (!me) return null;
-  const { data } = await sb.from('matches').select('winner').or(`host_id.eq.${me.id},guest_id.eq.${me.id}`).limit(2000);
+  const { data } = await sb.from('game_matches').select('winner').or(`host_id.eq.${me.id},guest_id.eq.${me.id}`).limit(2000);
   return tally(data || [], me.id);
 }
 export async function headToHead(otherId) {
   if (!me || !otherId) return null;
-  const { data } = await sb.from('matches').select('winner')
+  const { data } = await sb.from('game_matches').select('winner')
     .or(`and(host_id.eq.${me.id},guest_id.eq.${otherId}),and(host_id.eq.${otherId},guest_id.eq.${me.id})`).limit(2000);
   return tally(data || [], me.id);
 }
 export async function recentMatches() {
   if (!me) return [];
-  const { data } = await sb.from('matches').select('host_id, guest_id, host_goals, guest_goals, pens_host, pens_guest, winner, played_at')
+  const { data } = await sb.from('game_matches').select('host_id, guest_id, host_goals, guest_goals, pens_host, pens_guest, winner, played_at')
     .or(`host_id.eq.${me.id},guest_id.eq.${me.id}`).order('played_at', { ascending: false }).limit(6);
   if (!data || !data.length) return [];
   const ids = [...new Set(data.flatMap(m => [m.host_id, m.guest_id]))];
-  const { data: names } = await sb.from('profiles').select('id, game_name, avatar').in('id', ids);
+  const { data: names } = await sb.from('game_profiles').select('id, game_name, avatar').in('id', ids);
   const by = Object.fromEntries((names || []).map(n => [n.id, n]));
   return data.map(m => ({ ...m, host: by[m.host_id], guest: by[m.guest_id] }));
 }

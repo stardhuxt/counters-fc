@@ -18,7 +18,7 @@ Deno.serve(async (req) => {
 
   const url = Deno.env.get('SUPABASE_URL')!;
   const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
-  const { data: prof } = await admin.from('profiles').select('id').eq('game_name', name).maybeSingle();
+  const { data: prof } = await admin.from('game_profiles').select('id').eq('game_name', name).maybeSingle();
   if (!prof) return reply({ error: 'Wrong game name or password.' }, 401);
   const { data: u } = await admin.auth.admin.getUserById(prof.id);
   const email = u?.user?.email;
