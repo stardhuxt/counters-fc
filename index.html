@@ -18,12 +18,14 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Lilita+One&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
+<script src="js/vendor/supabase.js" defer></script>
 </head>
 <body>
 <canvas id="game" aria-label="Match pitch"></canvas>
 
 <!-- Match HUD -->
 <div id="hud" class="hidden">
+  <div id="netBadge" class="hidden"></div>
   <button id="pauseBtn" class="hudbox iconbtn" aria-label="Pause"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
   <div id="scorebox" class="hudbox">
     <span class="badge" id="badgeA">KF</span>
@@ -96,10 +98,34 @@
     <div class="tiles">
       <button class="tile t-hall" data-mode="dininghall"><span class="ticon"><svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="50" rx="24" ry="6" fill="rgba(0,0,0,.25)"/><circle cx="24" cy="34" r="14" fill="#fff" opacity=".95"/><circle cx="24" cy="34" r="10" fill="#1E9A5A"/><circle cx="42" cy="28" r="12" fill="#fff" opacity=".95"/><circle cx="42" cy="28" r="8.5" fill="#E8402E"/><circle cx="20" cy="30" r="3" fill="#fff" opacity=".6"/><circle cx="38" cy="25" r="2.5" fill="#fff" opacity=".6"/></svg></span><b>Dining Hall Match</b><span>Two players, one phone</span></button>
       <button class="tile t-cpu" data-mode="cpu"><span class="ticon"><svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="54" rx="20" ry="5" fill="rgba(0,0,0,.25)"/><rect x="14" y="16" width="36" height="32" rx="10" fill="#fff"/><rect x="19" y="22" width="26" height="16" rx="6" fill="#2B2F7A"/><circle cx="26" cy="30" r="3.5" fill="#5EF2FF"/><circle cx="38" cy="30" r="3.5" fill="#5EF2FF"/><rect x="29" y="8" width="6" height="8" rx="3" fill="#fff"/><circle cx="32" cy="7" r="4" fill="#FFD23F"/><rect x="24" y="41" width="16" height="3" rx="1.5" fill="#B9BEE8"/></svg></span><b>Vs Computer</b><span>Beginner, Amateur, Professional</span></button>
-      <button class="tile t-online" disabled><span class="ticon"><svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="54" rx="20" ry="5" fill="rgba(0,0,0,.25)"/><path d="M10 26a32 32 0 0 1 44 0" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round"/><path d="M18 34a20 20 0 0 1 28 0" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round" opacity=".85"/><circle cx="32" cy="44" r="6" fill="#FFD23F"/></svg></span><b>Online Play</b><span>Friends on the same Wi-Fi</span><em>Coming soon</em></button>
+      <button class="tile t-online" data-go="online"><span class="ticon"><svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="54" rx="20" ry="5" fill="rgba(0,0,0,.25)"/><path d="M10 26a32 32 0 0 1 44 0" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round"/><path d="M18 34a20 20 0 0 1 28 0" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round" opacity=".85"/><circle cx="32" cy="44" r="6" fill="#FFD23F"/></svg></span><b>Online Play</b><span>Play a friend anywhere with a code</span></button>
       <button class="tile t-pens" data-mode="shootout"><span class="ticon"><svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="55" rx="24" ry="5" fill="rgba(0,0,0,.25)"/><path d="M8 48V16h48v32" stroke="#fff" stroke-width="5" fill="none" stroke-linejoin="round"/><path d="M12 20h40M12 28h40M12 36h40M20 18v30M32 18v30M44 18v30" stroke="#fff" stroke-width="1.5" opacity=".5"/><circle cx="40" cy="44" r="8" fill="#fff"/><path d="M40 38l4 3-1.5 5h-5L36 41z" fill="#1A1A2E"/></svg></span><b>Penalty Shootout</b><span>Five kicks each</span></button>
     </div>
   </div>
+</section>
+
+<section id="online" class="screen hidden">
+  <div class="titlerow"><button class="iconbtn boxed" id="onBack" aria-label="Back"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><h2>Online Play</h2><span class="muted small">Play a friend anywhere, each on your own phone.</span></div>
+  <div class="ongrid">
+    <div class="panel oncard">
+      <span class="lbl">CREATE A MATCH</span>
+      <p class="small">You choose the stadium and match type. Send the code to your friend.</p>
+      <div id="onCreateBox"><button class="bigbtn" id="onCreate">CREATE MATCH</button></div>
+      <div id="onCodeBox" class="hidden">
+        <span class="tiny muted">YOUR MATCH CODE</span>
+        <div id="onCodeBig" class="codebig">-----</div>
+        <div class="onrow"><a id="onShare" class="obtn sharebtn" target="_blank" rel="noopener">Send on WhatsApp</a><button id="onCopy" class="obtn">Copy code</button></div>
+      </div>
+    </div>
+    <div class="panel oncard">
+      <span class="lbl">JOIN A MATCH</span>
+      <label class="tiny muted" for="onName">Your team name</label>
+      <input id="onName" maxlength="20" value="Away Stars" autocomplete="off">
+      <label class="tiny muted" for="onCode">Match code from your friend</label>
+      <div class="onrow"><input id="onCode" class="codeinput" maxlength="7" placeholder="e.g. K7QX2" autocomplete="off" autocapitalize="characters"><button class="bigbtn small" id="onJoin">JOIN</button></div>
+    </div>
+  </div>
+  <div id="onStatus" class="onstatus">Both phones need the internet. Matches are turn by turn, so a slow connection is fine.</div>
 </section>
 
 <section id="setup" class="screen hidden">

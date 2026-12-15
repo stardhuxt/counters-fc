@@ -4,6 +4,7 @@ import { Renderer, TEAM_STYLE, PALETTE, setTeamColour } from './render.js';
 import { drawPenalty } from './penalty.js';
 import { sfx, setVolume, setCrowd, unlock } from './audio.js';
 import { pickNames } from './names.js';
+import { openRoom, makeCode, cleanCode } from './net.js';
 import { LEVELS, search, cpuPenaltyKick, cpuPenaltyDive, cpuCornerPicks } from './ai.js';
 
 const $ = id => document.getElementById(id);
@@ -76,6 +77,7 @@ function showScreen(id) {
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('hidden', s.id !== id));
   if (id) screenStack.push(id);
   const el = id && $(id);
+  if (el && NET && NET.role === 'host' && M && ['halftime', 'fulltime', 'draw'].includes(id)) hostSendScreen(id);
   if (el) { fitScreen(el); requestAnimationFrame(() => fitScreen(el)); setTimeout(() => fitScreen(el), 400); }
 }
 // shrink a screen that is taller (or wider) than the phone so nothing needs scrolling
@@ -107,6 +109,7 @@ document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click'
 }));
 document.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => {
   const to = b.dataset.go;
+  if (to === 'home') { if (NET) netLeave(); if (M && (M.phase === 'fulltime' || M.online)) { M = null; $('hud').classList.add('hidden'); } }
   if (to === 'settings') openSettings('home');
   else showScreen(to);
 }));
@@ -237,14 +240,20 @@ $('kickoffBtn').addEventListener('click', () => { unlock(); startMatch(); });
 // ---------- match setup ----------
 function newStats() { return { presses: 0, touches: 0, shots: 0, onTarget: 0, saves: 0, fouls: 0, goals: 0 }; }
 
-function startMatch() {
+function startMatch(preset) {
+  if (preset) {
+    // the friend's phone in an online match: use exactly what the host chose
+    Object.assign(setup, preset.setup);
+    setup.teams = preset.setup.teams;
+    coinTeam = preset.coin;
+  }
   const st = STADIUMS[setup.stadium];
   renderer.setStadium(st);
   renderer.setWeather(setup.weather);
   applyTeamColours();
   renderer.resize();
   const avoid = [];
-  const teams = setup.teams.map((t, ti) => {
+  const teams = preset ? preset.teams : setup.teams.map((t, ti) => {
     const slots = FORMATIONS[t.formation];
     const names = pickNames(slots.length, Math.random, avoid);
     avoid.push(...names);
@@ -261,7 +270,7 @@ function startMatch() {
   M = {
     engine, teams, mode: setup.mode, kind: setup.kind, target: setup.kind === 'first' ? setup.goals : null,
     score: [0, 0], half: 1, halfLen, clock: halfLen, kickoffFirst: coinTeam,
-    cpuTeam: setup.mode === 'cpu' ? 1 : null, level: setup.level, cpu: null, penHistory: [0, 0, 0],
+    cpuTeam: setup.mode === 'cpu' ? 1 : null, online: !!NET, level: setup.level, cpu: null, penHistory: [0, 0, 0],
     fouls: [0, 0], stats: [[newStats(), newStats()], [newStats(), newStats()]],
     players: {}, goals: [], touches: [], phase: 'aim', turn: null, shot: null, frames: [],
     calls: [], callTimer: 0, afterCalls: null, replayIdx: 0, pen: null, so: null, paused: false
@@ -271,6 +280,12 @@ function startMatch() {
   hideScreens();
   screenStack = ['home'];
   $('badgeA').textContent = teams[0].short; $('badgeB').textContent = teams[1].short;
+  if (NET) {
+    $('netBadge').classList.remove('hidden');
+    $('netBadge').textContent = `Online · code ${NET.code}`;
+    if (NET.role === 'host') NET.room.send({ t: 'start', teams, coin: coinTeam, setup: { stadium: setup.stadium, weather: setup.weather, kind: setup.kind, minutes: setup.minutes, goals: setup.goals, mode: 'online', teams: setup.teams } });
+    else { $('hud').classList.remove('hidden'); M.phase = 'wait'; sfx.whistle(true); return; }
+  }
   if (M.mode === 'shootout') { startShootout(coinTeam); return; }
   $('hud').classList.remove('hidden');
   sfx.whistle(true);
@@ -340,7 +355,7 @@ function cpuUpdate(dt) {
 let pointerMode = null;
 canvas.addEventListener('pointerdown', e => {
   if (M && !M.paused && M.phase === 'setpiece' && M.sp) { if (spGrab(e.clientX, e.clientY)) { canvas.setPointerCapture(e.pointerId); pointerMode = 'sp'; } return; }
-  if (!M || M.paused || M.phase !== 'aim' || isCpuTurn()) return;
+  if (!M || M.paused || M.phase !== 'aim' || isCpuTurn() || notMyTurn()) return;
   canvas.setPointerCapture(e.pointerId);
   const own = M.engine.counters().filter(b => b.team === M.turn.team && (M.turn.onlyId == null || b.id === M.turn.onlyId));
   let best = null, bd = 1e9;
@@ -383,8 +398,8 @@ let pull = null;
 function fullAt() { return 1 - (settings.sens - 1) * 0.06; }
 function plungerEnabled() {
   if (!M || M.paused) return false;
-  if (M.phase === 'aim') return selectedId != null && !isCpuTurn();
-  if (M.phase === 'penalty') return M.pen && M.pen.stage === 'kick-pull';
+  if (M.phase === 'aim') return selectedId != null && !isCpuTurn() && !notMyTurn();
+  if (M.phase === 'penalty') return M.pen && M.pen.stage === 'kick-pull' && penMine(M.pen);
   return false;
 }
 function setKnob(frac) {
@@ -444,7 +459,7 @@ function setCurve(v) {
   $('curveVal').textContent = curve === 0 ? 'Straight' : `${curve < 0 ? 'Left' : 'Right'} ${Math.round(Math.abs(curve) * 100)}%`;
   curveTrack.setAttribute('aria-valuenow', String(Math.round(curve * 100)));
 }
-function curveEnabled() { return M && !M.paused && M.phase === 'aim' && selectedId != null && !isCpuTurn(); }
+function curveEnabled() { return M && !M.paused && M.phase === 'aim' && selectedId != null && !isCpuTurn() && !notMyTurn(); }
 function curveFromX(x) {
   const r = curveTrack.getBoundingClientRect();
   setCurve(((x - r.left) / r.width - 0.5) * 2 * 1.08);
@@ -467,6 +482,12 @@ curveTrack.addEventListener('keydown', e => {
 function firePress(power) {
   const b = M.engine.byId(selectedId);
   if (!b || !aim) return;
+  if (NET && NET.role === 'guest') {
+    NET.room.send({ t: 'press', id: b.id, dx: aim.x, dz: aim.z, power, curve });
+    sfx.press();
+    selectedId = null; NET.waiting = true;
+    return;
+  }
   const speed = MAX_SPEED * (0.08 + 0.92 * power);
   M.engine.takeEvents();
   // hard presses bend less: full power keeps only 40% of the curve, so long-range curlers are hard
@@ -594,6 +615,7 @@ function spStage() {
   spPlace(team, sp.stage === 'attack' ? SP_ATTACK : SP_DEFEND);
   sp.timer = 30;
   if (team === M.cpuTeam) { spConfirm(); return; }
+  if (NET && team !== myTeam()) { $('spPanel').classList.add('hidden'); return; }   // the other phone sets this side up
   $('spPanel').classList.remove('hidden');
   $('spTitle').textContent = sp.stage === 'attack' ? 'CORNER KICK' : 'DEFEND THE CORNER';
   $('spText').textContent = `${M.teams[team].name}: drag your counters into place, then tap Done.`;
@@ -610,6 +632,7 @@ function spGrab(x, y) {
     if (dd < bd) { bd = dd; best = b; }
   }
   if (!best || bd > Math.max(26, renderer.k * 32)) return false;
+  if (NET && team !== myTeam()) return false;
   sp.drag = best.id;
   sfx.tick();
   return true;
@@ -642,8 +665,17 @@ function spConfirm() {
   M.turn.onlyId = taker.id;
   if (!M.cpu) { selectedId = taker.id; aim = norm2(sp.x0 + sp.sgn * SPOT_D - taker.x, W / 2 - taker.z); }
 }
-$('spAuto').addEventListener('click', () => { if (M && M.sp) spStage(); });
-$('spDone').addEventListener('click', () => { if (M && M.sp) spConfirm(); });
+$('spAuto').addEventListener('click', () => { if (!M || !M.sp) return; if (NET && NET.role === 'guest') NET.room.send({ t: 'spreset' }); else spStage(); });
+$('spDone').addEventListener('click', () => {
+  if (!M || !M.sp) return;
+  if (NET && NET.role === 'guest') {
+    const mine = M.engine.counters().filter(b => b.team === 1).map(b => [b.id, Math.round(b.x * 10) / 10, Math.round(b.z * 10) / 10]);
+    NET.room.send({ t: 'sp', pos: mine });
+    $('spPanel').classList.add('hidden'); NET.spSent = true;
+    return;
+  }
+  spConfirm();
+});
 
 // ---------- goal kicks ----------
 // The keeper always takes a goal kick. After a corner, both teams first go back to their formation.
@@ -939,7 +971,7 @@ function endReplay() {
   const f = M.afterReplay; M.afterReplay = null;
   if (f) f();
 }
-$('skipReplay').addEventListener('click', () => { if (M && M.phase === 'replay') endReplay(); });
+$('skipReplay').addEventListener('click', () => { if (NET && NET.role === 'guest') { NET.room.send({ t: 'skip' }); return; } if (M && M.phase === 'replay') endReplay(); });
 
 function applyFrame(fr) {
   const E = M.engine;
@@ -985,14 +1017,16 @@ function renderStats(el, halfIndex) {
     return `<div class="statrow"><div class="top"><b>${a}</b><span>${lab}</span><b>${b}</b></div><div class="bars"><i style="flex:${a || (a + b ? 0 : 1)}"></i><i style="flex:${b || (a + b ? 0 : 1)}"></i></div></div>`;
   }).join('');
 }
-$('startSecond').addEventListener('click', () => {
+$('startSecond').addEventListener('click', startSecondHalf);
+function startSecondHalf() {
+  if (!M || M.phase !== 'halftime') return;
   hideScreens();
   M.half = 2; M.clock = M.halfLen; M.fouls = [0, 0];
   M.engine.resetFormation(M.teams);
   $('hud').classList.remove('hidden');
   sfx.whistle(true);
   setTurn(1 - M.kickoffFirst, 1);
-});
+}
 
 function fullTime(afterShootout) {
   sfx.whistle(true);
@@ -1007,8 +1041,13 @@ function fullTime(afterShootout) {
   }
   showResults();
 }
-$('drawPens').addEventListener('click', () => { hideScreens(); startShootout(M.kickoffFirst); });
-$('drawEnd').addEventListener('click', () => { showResults(); });
+$('drawPens').addEventListener('click', () => drawChoice('pens'));
+$('drawEnd').addEventListener('click', () => drawChoice('end'));
+function drawChoice(c) {
+  if (!M || M.phase !== 'fulltime' || M.so || M.drawDone) return;
+  M.drawDone = true;
+  if (c === 'pens') { hideScreens(); startShootout(M.kickoffFirst); } else showResults();
+}
 
 function finishObjectives() {
   if (M.xpDone) return;
@@ -1068,7 +1107,7 @@ function showResults() {
   $('ftGoals').insertAdjacentHTML('beforeend', objectivesHTML());
   showScreen('fulltime');
 }
-$('playAgain').addEventListener('click', () => { buildPrematch(); showScreen('prematch'); });
+$('playAgain').addEventListener('click', () => { if (NET && NET.role === 'guest') return; buildPrematch(); showScreen('prematch'); });
 
 // ---------- penalties ----------
 function startPenalty(kickTeam, context, then) {
@@ -1108,10 +1147,10 @@ function updatePenaltyUI() {
   const keeperStage = p.stage === 'keeper';
   const labels = keeperStage ? ['Dive left', 'Stay middle', 'Dive right'] : ['Left', 'Middle', 'Right'];
   btns.forEach((b, i) => { b.textContent = labels[i]; b.classList.toggle('on', (keeperStage ? p.keeperSide : p.kickSide) === i); });
-  const sidesVisible = p.stage === 'kick-side' || p.stage === 'kick-pull' || p.stage === 'keeper';
+  const sidesVisible = (p.stage === 'kick-side' || p.stage === 'kick-pull' || p.stage === 'keeper') && penMine(p);
   $('penSides').classList.toggle('hidden', !sidesVisible);
   $('penTimer').classList.toggle('hidden', !sidesVisible);
-  $('plunger').classList.toggle('hidden', p.stage !== 'kick-pull');
+  $('plunger').classList.toggle('hidden', p.stage !== 'kick-pull' || !penMine(p));
   if (keeperStage) {
     $('penWho').textContent = `${keepT.name} keeper #${p.keeperNum}`;
     $('penHelp').textContent = M.cpuTeam === p.kickTeam ? 'The computer has chosen its kick. Where will you dive?' : 'Where will you dive? The kicker has already chosen and cannot see your choice.';
@@ -1119,19 +1158,43 @@ function updatePenaltyUI() {
     $('penWho').textContent = `Kicker: ${label(p.kicker)} (${kickT.short})`;
     $('penHelp').textContent = p.stage === 'kick-side' ? 'Pick a side first.' : 'Pull the spring and let go. The harder you pull, the higher it goes. Into the red and it flies over the bar.';
   }
+  if (NET && !penMine(p) && p.stage !== 'anim' && p.stage !== 'result') {
+    $('penHelp').textContent = `Waiting for ${M.teams[1 - myTeam()].name}...`;
+    $('penTimer').classList.add('hidden');
+  }
   p.zoneLabels = keeperStage ? ['DIVE LEFT', 'STAY MIDDLE', 'DIVE RIGHT'] : ['LEFT', 'MIDDLE', 'RIGHT'];
   p.showZone = keeperStage ? p.keeperSide : p.kickSide;
+  if (NET && !penMine(p) && p.stage !== 'anim') p.showZone = null;
 }
 $('penSides').querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => {
-  if (!M || !M.pen) return;
-  const p = M.pen, side = +btn.dataset.side;
+  if (!M || !M.pen || !penMine(M.pen)) return;
+  const side = +btn.dataset.side;
+  if (NET && NET.role === 'guest') {
+    NET.room.send({ t: 'pen', side });
+    if (M.pen.stage === 'kick-side' || M.pen.stage === 'kick-pull') { M.pen.kickSide = side; M.pen.stage = 'kick-pull'; updatePenaltyUI(); }
+    sfx.tick();
+    return;
+  }
+  penChoose(side);
+}));
+function penChoose(side) {
+  const p = M.pen;
+  if (!p) return;
   if (p.stage === 'kick-side' || p.stage === 'kick-pull') { p.kickSide = side; p.stage = 'kick-pull'; sfx.tick(); }
   else if (p.stage === 'keeper') { p.keeperSide = side; sfx.tick(); launchPenalty(); return; }
   updatePenaltyUI();
-}));
+}
+// is this penalty decision ours to make on this phone?
+function penMine(p) {
+  if (!NET) return true;
+  if (p.stage === 'kick-side' || p.stage === 'kick-pull') return p.kickTeam === myTeam();
+  if (p.stage === 'keeper') return p.keeperTeam === myTeam();
+  return false;
+}
 function penaltyKick(power) {
   const p = M.pen;
   if (p.kickSide == null) return;
+  if (NET && NET.role === 'guest') { NET.room.send({ t: 'pen', kick: power }); sfx.press(); p.stage = 'sent'; updatePenaltyUI(); return; }
   p.power = power;
   sfx.press();
   if (M.cpuTeam === p.keeperTeam) {
@@ -1140,6 +1203,13 @@ function penaltyKick(power) {
     p.keeperSide = cpuPenaltyDive(M.level, M.penHistory);
     $('plunger').classList.add('hidden');
     launchPenalty();
+    return;
+  }
+  if (NET) {
+    // online: the other phone picks the dive; nothing to hide on one screen
+    p.stage = 'keeper'; p.timer = PEN_TIME; p.showZone = null;
+    $('plunger').classList.add('hidden');
+    updatePenaltyUI();
     return;
   }
   // two players on one phone: hide the kick and hand over to the keeper
@@ -1244,9 +1314,10 @@ function nextShootoutKick() {
 }
 
 // ---------- pause and settings ----------
-$('pauseBtn').addEventListener('click', () => { if (!M) return; M.paused = true; showScreen('pause'); });
+$('pauseBtn').addEventListener('click', () => { if (!M) return; if (!NET) M.paused = true; showScreen('pause'); });
 $('resumeBtn').addEventListener('click', () => { hideScreens(); M.paused = false; lastT = performance.now(); });
 $('quitBtn').addEventListener('click', () => {
+  netLeave();
   M = null; selectedId = null;
   $('hud').classList.add('hidden'); $('penUI').classList.add('hidden'); $('call').classList.add('hidden');
   setHudForPenalty(false);
@@ -1292,7 +1363,7 @@ function updateHud() {
     setText('turnPresses', '');
     setText('turnTimer', Math.ceil(Math.max(0, M.sp.timer)) + 's');
     $('turnBar').style.width = (Math.max(0, M.sp.timer) / 30 * 100) + '%';
-    setText('chipName', 'Drag your counters into place');
+    setText('chipName', NET && (M.sp.stage === 'attack' ? M.sp.att : M.sp.def) !== myTeam() ? 'Your opponent is setting up...' : 'Drag your counters into place');
     $('chipHint').style.display = 'none';
   } else if (M.turn) {
     const t = M.teams[M.turn.team];
@@ -1312,7 +1383,7 @@ function updateHud() {
     chipCap.style.setProperty('--c', sel.pos === 'GK' ? TEAM_STYLE[sel.team].keeper : TEAM_STYLE[sel.team].main);
     chipCap.style.color = sel.pos === 'GK' ? TEAM_STYLE[sel.team].keeperText : TEAM_STYLE[sel.team].text;
   } else {
-    setText('chipName', M.cpu ? 'The computer is choosing its press...' : M.phase === 'aim' ? `${M.teams[M.turn.team].name}: tap one of your counters` : M.phase === 'moving' ? 'In play...' : '');
+    setText('chipName', M.cpu ? 'The computer is choosing its press...' : notMyTurn() && M.phase === 'aim' ? `${M.teams[M.turn.team].name} is playing...` : M.phase === 'aim' ? `${M.teams[M.turn.team].name}: tap one of your counters` : M.phase === 'moving' ? 'In play...' : '');
     setText('chipHint', M.cpu ? 'Watch its aim line, then it presses.' : 'Tap a counter, aim, pull the spring, let go.');
     chipCap.textContent = M.turn ? M.teams[M.turn.team].short : '';
     chipCap.style.setProperty('--c', M.turn ? TEAM_STYLE[M.turn.team].main : '#1E7A4C');
@@ -1325,6 +1396,7 @@ function updateHud() {
 
 // ---------- main loop ----------
 function update(dt) {
+  if (M && NET && NET.role === 'guest') { guestUpdate(dt); return; }
   if (!M || M.paused) return;
   const ph = M.phase;
   const clockRuns = ph === 'aim' || ph === 'moving';
@@ -1382,6 +1454,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - lastT) / 1000);
   lastT = now;
   update(dt);
+  if (M && NET && NET.role === 'host') hostTick(now);
   if (M) {
     if (M.pen && (M.phase === 'penalty' || M.phase === 'call')) {
       drawPenalty(renderer, { ...M.pen, keeperGlow: M.pen.stage === 'keeper' });
@@ -1427,6 +1500,270 @@ function drawIdle(now) {
   renderer.draw({ bodies: e.bodies, ball: e.ball, time: now / 1000 });
 }
 requestAnimationFrame(frame);
+
+// =====================================================================
+// ONLINE PLAY
+// The host's phone runs the real match. It streams positions (20 a second, sent in small batches)
+// and the scoreboard to the friend's phone, which sends back its presses and choices.
+// =====================================================================
+let NET = null;
+function myTeam() { return NET && NET.role === 'guest' ? 1 : 0; }
+function notMyTurn() { return !!(NET && M && M.turn && M.turn.team !== myTeam()); }
+function netStatus(text, kind) { const el = $('onStatus'); el.textContent = text; el.className = 'onstatus' + (kind ? ' ' + kind : ''); }
+
+$('onBack').addEventListener('click', () => { netLeave(); showScreen('home'); });
+$('onCreate').addEventListener('click', () => {
+  netLeave();
+  const code = makeCode();
+  NET = { role: 'host', code, peers: 1, guestName: null, lastState: '', lastSend: 0, frameBuf: [], lastFrameAt: 0, lastPos: '' };
+  NET.room = openRoom(code, 'host', hostMsg, n => { NET && (NET.peers = n); if (NET && n < 2 && M && NET.guestName) peerLeft(); });
+  $('onCreateBox').classList.add('hidden'); $('onCodeBox').classList.remove('hidden');
+  $('onCodeBig').textContent = code;
+  $('onShare').href = 'https://wa.me/?text=' + encodeURIComponent(`Play me at Counters FC! Open ${location.origin} , tap Online Play, then Join with code ${code}`);
+  netStatus('Waiting for your friend to join with this code...', '');
+});
+$('onCopy').addEventListener('click', () => { try { navigator.clipboard.writeText(NET ? NET.code : ''); netStatus('Code copied. Send it to your friend.', 'ok'); } catch (e) { netStatus('Copy did not work here. Read the code out to your friend.', 'bad'); } });
+$('onCode').addEventListener('input', e => { e.target.value = cleanCode(e.target.value); });
+$('onJoin').addEventListener('click', () => {
+  const code = cleanCode($('onCode').value);
+  if (code.length !== 5) { netStatus('The code has 5 letters and numbers. Check it and try again.', 'bad'); return; }
+  netLeave();
+  const name = ($('onName').value || 'Away Stars').trim().slice(0, 20);
+  NET = { role: 'guest', code, joined: false, frames: [], pb: null, lastState: null };
+  NET.room = openRoom(code, 'guest', guestMsg, n => { if (!NET) return; NET.peers = n; if (n >= 2 && !NET.joined) { NET.joined = true; NET.room.send({ t: 'join', name }); } if (n < 2 && M && NET.joined) peerLeft(); });
+  netStatus('Looking for the match...', '');
+  setTimeout(() => { if (NET && NET.role === 'guest' && !NET.lobby && !M) netStatus('No match found with that code yet. Check the code, and that your friend has created the match.', 'bad'); }, 9000);
+});
+
+function netLeave() {
+  if (!NET) return;
+  try { NET.room.send({ t: 'leave' }); NET.room.close(); } catch (e) { /* already closed */ }
+  NET = null;
+  $('netBadge').classList.add('hidden');
+  $('onCreateBox').classList.remove('hidden'); $('onCodeBox').classList.add('hidden');
+}
+function peerLeft() {
+  if (!M) { netStatus('Your friend left.', 'bad'); return; }
+  const was = NET;
+  queueCall('OPPONENT LEFT', 'The match has ended', 'red');
+  if (M.phase !== 'call') runCalls(() => {});
+  setTimeout(() => { if (NET === was) { netLeave(); M = null; $('hud').classList.add('hidden'); $('penUI').classList.add('hidden'); $('call').classList.add('hidden'); setHudForPenalty(false); showScreen('home'); } }, 2500);
+}
+
+// ---------- host side ----------
+function hostMsg(m) {
+  if (!NET || !m) return;
+  if (m.t === 'leave') { peerLeft(); return; }
+  if (m.t === 'join') {
+    if (M) return;
+    NET.guestName = String(m.name || 'Away Stars').slice(0, 20);
+    setup.mode = 'online';
+    setup.teams[1].name = NET.guestName;
+    if (setup.teams[1].colour === setup.teams[0].colour) setup.teams[1].colour = (setup.teams[0].colour + 1) % PALETTE.length;
+    $('typeBlock').classList.remove('hidden'); $('levelRow').classList.add('hidden');
+    buildSetup();
+    showScreen('setup');
+    NET.room.send({ t: 'lobby', host: setup.teams[0].name });
+    return;
+  }
+  if (!M) return;
+  if (m.t === 'press' && M.phase === 'aim' && M.turn && M.turn.team === 1) {
+    const b = M.engine.byId(m.id);
+    if (!b || b.team !== 1 || (M.turn.onlyId != null && b.id !== M.turn.onlyId)) return;
+    selectedId = b.id; aim = norm2(+m.dx || 0, +m.dz || 0); curve = Math.max(-1, Math.min(1, +m.curve || 0));
+    firePress(Math.max(0, Math.min(1, +m.power || 0)));
+  } else if (m.t === 'pen' && M.pen) {
+    const p = M.pen;
+    if (m.side != null && ((p.stage === 'kick-side' || p.stage === 'kick-pull') && p.kickTeam === 1 || p.stage === 'keeper' && p.keeperTeam === 1)) penChoose(Math.max(0, Math.min(2, m.side | 0)));
+    else if (m.kick != null && p.stage === 'kick-pull' && p.kickTeam === 1) penaltyKick(Math.max(0, Math.min(1, +m.kick)));
+  } else if (m.t === 'sp' && M.sp && (M.sp.stage === 'attack' ? M.sp.att : M.sp.def) === 1) {
+    for (const [id, x, z] of m.pos || []) {
+      const b = M.engine.byId(id);
+      if (!b || b.team !== 1 || b.pos === 'GK' || b.id === M.sp.takerId) continue;
+      const p = spFree(b, +x, +z); b.x = p.x; b.z = p.z;
+    }
+    spConfirm();
+  } else if (m.t === 'spreset' && M.sp) spStage();
+  else if (m.t === 'skip' && M.phase === 'replay') endReplay();
+  else if (m.t === 'start2') startSecondHalf();
+  else if (m.t === 'draw') drawChoice(m.c === 'pens' ? 'pens' : 'end');
+}
+
+function hostTick(now) {
+  const E = M.engine;
+  // positions, 20 times a second, sent in batches of 3
+  if (now - NET.lastFrameAt >= 50) {
+    NET.lastFrameAt = now;
+    const pos = [];
+    for (const b of E.bodies) pos.push(Math.round(b.x * 10) / 10, Math.round(b.z * 10) / 10);
+    pos.push(Math.round(E.ball.x * 10) / 10, Math.round(E.ball.z * 10) / 10);
+    const key = pos.join(',');
+    if (key !== NET.lastPos) { NET.lastPos = key; NET.frameBuf.push([Math.round(now), pos]); }
+  }
+  if (NET.frameBuf.length >= 3 || (NET.frameBuf.length && now - NET.frameBuf[0][0] > 160)) {
+    NET.room.send({ t: 'fr', f: NET.frameBuf }); NET.frameBuf = [];
+  }
+  // the scoreboard and what is happening, whenever it changes (at most 6 a second)
+  const st = hostState();
+  const js = JSON.stringify(st);
+  if (js !== NET.lastState && now - NET.lastSend > 160) { NET.lastState = js; NET.lastSend = now; NET.room.send({ t: 'st', s: st }); }
+}
+
+function hostState() {
+  const p = M.pen, sp = M.sp;
+  const callOn = !$('call').classList.contains('hidden');
+  let pen = null;
+  if (p) {
+    const reveal = p.stage === 'anim' || p.stage === 'result';
+    pen = { kt: p.kickTeam, ki: p.kicker.id, ke: p.keeper.id, st: p.stage === 'pass' ? 'keeper' : p.stage, ctx: p.context, tm: Math.ceil(p.timer || 0),
+      ks: reveal || p.kickTeam === 1 ? p.kickSide : null, kps: reveal ? p.keeperSide : null, pw: reveal ? p.power : 0, over: reveal ? p.over : false, saved: reveal ? p.saved : false,
+      so: M.so ? { made: M.so.made, n: [M.so.kicks[0].length, M.so.kicks[1].length] } : null };
+  }
+  return {
+    ph: M.phase, sc: M.score, h: M.half, ck: Math.ceil(Math.max(0, M.clock)), fo: M.fouls,
+    tn: M.turn ? { tm: M.turn.team, p: M.turn.presses, tr: Math.ceil(Math.max(0, M.turn.timer)), o: M.turn.onlyId ?? null } : null,
+    call: callOn ? { ti: $('callTitle').textContent, tx: $('callText').textContent, st: $('call').className } : null,
+    rp: M.phase === 'replay', hud: !$('hud').classList.contains('hidden'), penui: !$('penUI').classList.contains('hidden'),
+    rm: M.engine.bodies.filter(b => b.removed).map(b => b.id), yl: M.engine.bodies.filter(b => b.yellow).map(b => b.id),
+    pen, sp: sp ? { st: sp.stage, att: sp.att, def: sp.def, tk: sp.takerId, x0: sp.x0, sgn: sp.sgn, side: sp.side, picks: sp.picks, tm: Math.ceil(sp.timer) } : null,
+    sel: M.turn && M.turn.team === 0 ? selectedId : null
+  };
+}
+// send a results screen (half time, draw choice, full time) to the friend's phone
+function hostSendScreen(id) {
+  if (!NET || NET.role !== 'host') return;
+  NET.room.send({ t: 'screen', id, html: $(id).innerHTML });
+}
+
+// ---------- guest side ----------
+function guestMsg(m) {
+  if (!NET || !m) return;
+  if (m.t === 'leave') { peerLeft(); return; }
+  if (m.t === 'neterror') { netStatus('Connection problem. Check your internet and try again.', 'bad'); return; }
+  if (m.t === 'lobby') { NET.lobby = true; netStatus(`Connected! ${String(m.host || 'Your friend').slice(0, 20)} is choosing the stadium. The match starts soon.`, 'ok'); return; }
+  if (m.t === 'start') {
+    unlock();
+    NET.frames = []; NET.pb = null; NET.lastState = null;
+    startMatch({ teams: m.teams, coin: m.coin, setup: m.setup });
+    return;
+  }
+  if (!M) return;
+  if (m.t === 'fr') { for (const f of m.f || []) NET.frames.push(f); if (NET.frames.length > 200) NET.frames.splice(0, NET.frames.length - 200); }
+  else if (m.t === 'st') guestApplyState(m.s);
+  else if (m.t === 'screen' && ['halftime', 'fulltime', 'draw'].includes(m.id)) {
+    $(m.id).innerHTML = safeHTML(m.html);
+    if (m.id === 'fulltime') { const pa = $('playAgain'); if (pa) pa.textContent = 'WAITING FOR HOST'; }
+    $('hud').classList.add('hidden');
+    showScreen(m.id);
+  }
+}
+// screens from the other phone are shown without any script or links
+function safeHTML(html) {
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  doc.querySelectorAll('script,iframe,object,embed,link,style,a').forEach(n => n.remove());
+  doc.querySelectorAll('*').forEach(n => { for (const a of [...n.attributes]) if (/^on/i.test(a.name) || /^(href|src|srcdoc|action|formaction)$/i.test(a.name)) n.removeAttribute(a.name); });
+  return doc.body.innerHTML;
+}
+// buttons on screens received from the host are answered by sending a message
+document.addEventListener('click', e => {
+  if (!NET || NET.role !== 'guest' || !M) return;
+  const id = e.target.closest('button') && e.target.closest('button').id;
+  if (id === 'startSecond') NET.room.send({ t: 'start2' });
+  else if (id === 'drawPens') NET.room.send({ t: 'draw', c: 'pens' });
+  else if (id === 'drawEnd') NET.room.send({ t: 'draw', c: 'end' });
+  else if (id === 'ftHome' || (e.target.closest('[data-go="home"]') && $('fulltime').contains(e.target))) { netLeave(); M = null; showScreen('home'); }
+});
+
+function guestApplyState(s) {
+  const prev = NET.lastState;
+  NET.lastState = s;
+  M.score = s.sc; M.half = s.h; M.clock = s.ck; M.fouls = s.fo;
+  const was = M.phase;
+  M.phase = s.ph;
+  if (s.tn) {
+    const newTurn = !M.turn || M.turn.team !== s.tn.tm || M.turn.presses !== s.tn.p || (prev && prev.ph !== 'aim' && s.ph === 'aim');
+    M.turn = { team: s.tn.tm, presses: s.tn.p, timer: s.tn.tr, onlyId: s.tn.o };
+    if (newTurn && s.ph === 'aim') {
+      NET.waiting = false; selectedId = null; aim = null; setCurve(0); resetPlunger();
+      if (s.tn.tm === 1 && s.tn.o != null) { selectedId = s.tn.o; }
+    }
+  }
+  if (s.ph !== 'aim') NET.waiting = false;
+  for (const b of M.engine.bodies) { b.removed = s.rm.includes(b.id); b.yellow = s.yl.includes(b.id); }
+  // pop-ups
+  const ck = s.call ? s.call.ti + '|' + s.call.tx : '';
+  if (ck !== NET.callKey) {
+    NET.callKey = ck;
+    if (s.call) {
+      const el = $('call'); el.className = s.call.st || ''; $('callTitle').textContent = s.call.ti; $('callText').textContent = s.call.tx; el.classList.remove('hidden');
+      if (/GOAL|CURVE/.test(s.call.ti)) { sfx.goal(); setTimeout(() => sfx.drums(), 500); } else if (/RED/.test(s.call.ti)) sfx.card(); else sfx.whistle();
+    } else $('call').classList.add('hidden');
+  }
+  $('replayTag').classList.toggle('hidden', !s.rp);
+  // results screens close once play starts again
+  if (['aim', 'moving', 'call', 'penalty', 'setpiece', 'replay'].includes(s.ph)) {
+    if (!$('halftime').classList.contains('hidden') || !$('fulltime').classList.contains('hidden') || !$('draw').classList.contains('hidden')) hideScreens();
+  }
+  $('hud').classList.toggle('hidden', !s.hud);
+  // penalties
+  if (s.pen) {
+    const p = s.pen, E = M.engine;
+    const kicker = E.byId(p.ki), keeper = E.byId(p.ke);
+    const old = M.pen;
+    M.pen = Object.assign(old && old.ki === p.ki && old.ctxKey === p.ctx ? old : {}, {
+      ki: p.ki, ctxKey: p.ctx, kickTeam: p.kt, keeperTeam: 1 - p.kt, kicker, keeper, kickerNum: kicker.num, keeperNum: keeper.num, context: p.ctx,
+      timer: p.tm, over: p.over, saved: p.saved, zoneLabels: ['LEFT', 'MIDDLE', 'RIGHT']
+    });
+    const mp = M.pen;
+    if (!(mp.stage === 'sent' && p.st === 'kick-pull')) mp.stage = p.st;
+    if (p.ks != null || p.st === 'anim') mp.kickSide = p.ks;
+    if (p.st === 'anim') { mp.keeperSide = p.kps; mp.power = p.pw; if (!old || old.stage !== 'anim') mp.t = 0; }
+    if (p.st === 'kick-side') { mp.kickSide = null; }
+    if (p.so) M.so = { made: p.so.made, kicks: [Array(p.so.n[0]).fill(0), Array(p.so.n[1]).fill(0)] };
+    setHudForPenalty(true);
+    $('hud').classList.add('penmode');
+    $('penUI').classList.toggle('hidden', !s.penui);
+    updatePenaltyUI();
+    $('penTime').textContent = p.tm + 's';
+    if (p.st === 'anim' || p.st === 'result') { $('penSides').classList.add('hidden'); $('penTimer').classList.add('hidden'); }
+  } else if (M.pen) {
+    M.pen = null; M.so = null; setHudForPenalty(false); $('hud').classList.remove('penmode'); $('penUI').classList.add('hidden');
+  }
+  // corners
+  if (s.sp) {
+    const old = M.sp;
+    M.sp = { stage: s.sp.st, att: s.sp.att, def: s.sp.def, takerId: s.sp.tk, x0: s.sp.x0, sgn: s.sp.sgn, side: s.sp.side, picks: s.sp.picks, timer: s.sp.tm, drag: old && old.drag };
+    const myStage = (s.sp.st === 'attack' ? s.sp.att : s.sp.def) === 1;
+    if (!old || old.stage !== s.sp.st) NET.spSent = false;
+    const show = myStage && !NET.spSent;
+    $('spPanel').classList.toggle('hidden', !show);
+    if (show) { $('spTitle').textContent = s.sp.st === 'attack' ? 'CORNER KICK' : 'DEFEND THE CORNER'; $('spText').textContent = 'Drag your counters into place, then tap Done.'; $('spDone').disabled = false; }
+  } else if (M.sp) { M.sp = null; $('spPanel').classList.add('hidden'); }
+  if (was !== s.ph && s.ph === 'moving') sfx.press();
+}
+
+function guestUpdate(dt) {
+  // play the host's positions about a quarter of a second behind, smoothly
+  const fr = NET.frames;
+  if (fr.length) {
+    if (!NET.pb) NET.pb = fr[0][0];
+    NET.pb += dt * 1000;
+    const newest = fr[fr.length - 1][0];
+    if (newest - NET.pb > 700 || NET.pb > newest + 400) NET.pb = newest - 240;
+    while (fr.length > 2 && fr[1][0] <= NET.pb) fr.shift();
+    const a = fr[0], b = fr[1] || fr[0];
+    const k = b[0] > a[0] ? Math.max(0, Math.min(1, (NET.pb - a[0]) / (b[0] - a[0]))) : 1;
+    const E = M.engine;
+    const settingUp = M.sp && (M.sp.stage === 'attack' ? M.sp.att : M.sp.def) === 1 && !NET.spSent;
+    if (!settingUp) {
+      E.bodies.forEach((body, i) => { body.x = a[1][i * 2] + (b[1][i * 2] - a[1][i * 2]) * k; body.z = a[1][i * 2 + 1] + (b[1][i * 2 + 1] - a[1][i * 2 + 1]) * k; });
+      const n = E.bodies.length;
+      E.ball.x = a[1][n * 2] + (b[1][n * 2] - a[1][n * 2]) * k; E.ball.z = a[1][n * 2 + 1] + (b[1][n * 2 + 1] - a[1][n * 2 + 1]) * k;
+    }
+  }
+  if (M.pen && M.pen.stage === 'anim') M.pen.t = Math.min(1, (M.pen.t || 0) + dt / 0.9);
+  if (M.turn && M.phase === 'aim') M.turn.timer = Math.max(0, M.turn.timer - dt);
+}
 
 // test hook used by the automated checks
 window.__cfc = {
