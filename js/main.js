@@ -1,5 +1,5 @@
 // Counters FC: game controller (screens, turns, rules, penalties).
-import { Engine, L, W, SIX_D, SIX_HALF, FORMATIONS, BOX_HALF, CURVE_RATE, BALL_R, SPOT_D } from './engine.js';
+import { Engine, L, W, SIX_D, SIX_HALF, FORMATIONS, BOX_HALF, BOX_D, CURVE_RATE, BALL_R, SPOT_D, COUNTER_R } from './engine.js';
 import { Renderer, TEAM_STYLE, PALETTE, setTeamColour } from './render.js';
 import { drawPenalty } from './penalty.js';
 import { sfx, setVolume, setCrowd, unlock } from './audio.js';
@@ -75,7 +75,22 @@ let aim = null;
 function showScreen(id) {
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('hidden', s.id !== id));
   if (id) screenStack.push(id);
+  const el = id && $(id);
+  if (el) { fitScreen(el); requestAnimationFrame(() => fitScreen(el)); setTimeout(() => fitScreen(el), 400); }
 }
+// shrink a screen that is taller (or wider) than the phone so nothing needs scrolling
+function fitScreen(el) {
+  let s = 1;
+  el.style.setProperty('--s', 1);
+  for (let i = 0; i < 5; i++) {
+    const over = Math.max(el.scrollHeight / el.clientHeight, el.scrollWidth / el.clientWidth);
+    if (over <= 1.005) break;
+    s = Math.max(0.55, s / over * 0.995);
+    el.style.setProperty('--s', s);
+  }
+}
+window.addEventListener('resize', () => document.querySelectorAll('.screen:not(.hidden)').forEach(fitScreen));
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => document.querySelectorAll('.screen:not(.hidden)').forEach(fitScreen));
 function hideScreens() { document.querySelectorAll('.screen').forEach(s => s.classList.add('hidden')); }
 
 // ---------- home ----------
@@ -263,6 +278,7 @@ function startMatch() {
 }
 
 function setTurn(team, presses) {
+  M.turnCount = (M.turnCount || 0) + 1;
   M.turn = { team, presses, timer: TURN_TIME };
   M.phase = 'aim';
   selectedId = null; aim = null;
@@ -323,7 +339,7 @@ function cpuUpdate(dt) {
 // ---------- input on the pitch ----------
 let pointerMode = null;
 canvas.addEventListener('pointerdown', e => {
-  if (M && !M.paused && M.phase === 'setpiece' && M.sp) { spTap(e.clientX, e.clientY); return; }
+  if (M && !M.paused && M.phase === 'setpiece' && M.sp) { if (spGrab(e.clientX, e.clientY)) { canvas.setPointerCapture(e.pointerId); pointerMode = 'sp'; } return; }
   if (!M || M.paused || M.phase !== 'aim' || isCpuTurn()) return;
   canvas.setPointerCapture(e.pointerId);
   const own = M.engine.counters().filter(b => b.team === M.turn.team && (M.turn.onlyId == null || b.id === M.turn.onlyId));
@@ -346,8 +362,8 @@ canvas.addEventListener('pointerdown', e => {
   }
   if (selectedId != null) { pointerMode = 'aim'; aimAt(e.clientX, e.clientY); }
 });
-canvas.addEventListener('pointermove', e => { if (pointerMode === 'aim') aimAt(e.clientX, e.clientY); });
-canvas.addEventListener('pointerup', () => { pointerMode = null; });
+canvas.addEventListener('pointermove', e => { if (pointerMode === 'aim') aimAt(e.clientX, e.clientY); else if (pointerMode === 'sp' && M && M.sp) spMove(e.clientX, e.clientY); });
+canvas.addEventListener('pointerup', () => { if (pointerMode === 'sp' && M && M.sp) spDrop(); pointerMode = null; });
 canvas.addEventListener('pointercancel', () => { pointerMode = null; });
 
 function aimAt(x, y) {
@@ -504,53 +520,86 @@ function processEvents() {
 }
 
 // ---------- corner kicks ----------
-// A winger comes to take it. The attacking team sends 3 counters into the box, the defending
-// team puts 4 in its 18-yard box (not the 6-yard box). Only the taker may press, with curve if he likes.
-const SP_ATTACK = [[118, -45], [130, 52], [96, -128]];   // [metres in from the goal line, across from the middle]
-const SP_DEFEND = [[82, -62], [82, 62], [100, 4], [150, -8]];
+// A winger comes to take it. Six counters from each side are placed in the box for you; you can then
+// drag any of them anywhere inside the 18-yard box (never into the 6-yard box). Only the taker may press.
+const SP_ATTACK = [[118, -45], [132, 52], [96, -128], [146, -2], [100, 118], [150, -96]];  // [in from the goal line, across]
+const SP_DEFEND = [[80, -62], [80, 62], [86, 0], [112, -96], [112, 96], [128, 22]];
+const SP_COUNT = 6;
 function startCorner(att, def, cx, cz) {
   const E = M.engine;
   const x0 = def === 0 ? 0 : L, sgn = def === 0 ? 1 : -1;
-  const side = cz < W / 2 ? -1 : 1;   // which side of the goal the corner is on
+  const side = cz < W / 2 ? -1 : 1;
   const outfield = E.counters().filter(b => b.team === att && b.pos !== 'GK');
   const wingers = outfield.filter(b => b.num === 7 || b.num === 11);
   const pool = wingers.length ? wingers : outfield;
   const taker = pool.slice().sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz))[0];
-  // the taker stands behind the ball, facing the penalty spot
   const tx = x0 + sgn * SPOT_D, tz = W / 2;
   const d = Math.hypot(tx - cx, tz - cz) || 1;
   taker.x = cx - (tx - cx) / d * (taker.r + BALL_R + 1);
   taker.z = cz - (tz - cz) / d * (taker.r + BALL_R + 1);
   taker.vx = taker.vz = 0;
-  M.sp = { att, def, takerId: taker.id, x0, sgn, side, stage: 'attack', picks: [], need: 3, timer: 30, cx, cz };
+  M.sp = { att, def, takerId: taker.id, x0, sgn, side, stage: 'attack', picks: [], timer: 30, cx, cz, drag: null };
+  M.cornerLive = true; M.cornerDef = def;
   M.phase = 'setpiece';
   selectedId = null;
-  spNextStage();
+  spStage();
 }
-function spNextStage() {
-  const sp = M.sp;
-  const team = sp.stage === 'attack' ? sp.att : sp.def;
-  sp.picks = []; sp.timer = 30;
-  sp.need = sp.stage === 'attack' ? 3 : 4;
-  if (team === M.cpuTeam) {
-    sp.picks = cpuCornerPicks(M.engine, team, sp.stage === 'attack', sp.need, sp.takerId, sp.x0);
-    spConfirm();
-    return;
+// inside the 18-yard box but outside the 6-yard box?
+function spAllowed(x, z) {
+  const sp = M.sp, r = COUNTER_R;
+  const inX = sp.sgn * (x - sp.x0);
+  const inBox = inX > r && inX < BOX_D - r && Math.abs(z - W / 2) < BOX_HALF - r;
+  const inSix = inX < SIX_D + r + 1 && Math.abs(z - W / 2) < SIX_HALF + r;
+  return inBox && !inSix;
+}
+function spClamp(x, z) {
+  const sp = M.sp, r = COUNTER_R;
+  let inX = Math.min(BOX_D - r - 1, Math.max(r + 1, sp.sgn * (x - sp.x0)));
+  let dz = Math.min(BOX_HALF - r - 1, Math.max(-(BOX_HALF - r - 1), z - W / 2));
+  if (inX < SIX_D + r + 1 && Math.abs(dz) < SIX_HALF + r) {
+    // nearest way out of the 6-yard box: forwards or sideways
+    const fwd = SIX_D + r + 2 - inX, sideways = SIX_HALF + r + 2 - Math.abs(dz);
+    if (fwd <= sideways) inX = SIX_D + r + 2; else dz = Math.sign(dz || 1) * (SIX_HALF + r + 2);
   }
-  $('spPanel').classList.remove('hidden');
-  spText();
+  return { x: sp.x0 + sp.sgn * inX, z: W / 2 + dz };
 }
-function spText() {
+function spFree(b, x, z) {
+  // the closest allowed spot to (x, z) that does not sit on another counter or the ball
+  const E = M.engine;
+  for (let ring = 0; ring < 14; ring++) {
+    const steps = ring ? ring * 8 : 1;
+    for (let k = 0; k < steps; k++) {
+      const a = (k / steps) * Math.PI * 2;
+      const p = spClamp(x + Math.cos(a) * ring * 9, z + Math.sin(a) * ring * 9);
+      const clash = E.all().some(o => o !== b && Math.hypot(o.x - p.x, o.z - p.z) < o.r + b.r + 1);
+      if (!clash) return p;
+    }
+  }
+  return spClamp(x, z);
+}
+function spPlace(team, spots) {
+  const E = M.engine, sp = M.sp;
+  const ids = cpuCornerPicks(E, team, team === sp.att, SP_COUNT, sp.takerId, sp.x0);
+  ids.forEach((id, i) => {
+    const b = E.byId(id);
+    b.x = -999; b.z = -999;   // lift it off the pitch while we find its spot
+    const p = spFree(b, sp.x0 + sp.sgn * spots[i][0], W / 2 + spots[i][1] * -sp.side);
+    b.x = p.x; b.z = p.z; b.vx = b.vz = 0;
+  });
+  sp.picks = ids;
+}
+function spStage() {
   const sp = M.sp;
   const team = sp.stage === 'attack' ? sp.att : sp.def;
-  const taker = M.engine.byId(sp.takerId);
+  spPlace(team, sp.stage === 'attack' ? SP_ATTACK : SP_DEFEND);
+  sp.timer = 30;
+  if (team === M.cpuTeam) { spConfirm(); return; }
+  $('spPanel').classList.remove('hidden');
   $('spTitle').textContent = sp.stage === 'attack' ? 'CORNER KICK' : 'DEFEND THE CORNER';
-  $('spText').textContent = sp.stage === 'attack'
-    ? `${M.teams[team].name}: ${label(taker)} takes it. Tap ${sp.need} counters to send into the box (${sp.picks.length} of ${sp.need}).`
-    : `${M.teams[team].name}: tap ${sp.need} counters to defend in your 18-yard box (${sp.picks.length} of ${sp.need}).`;
-  $('spDone').disabled = sp.picks.length !== sp.need;
+  $('spText').textContent = `${M.teams[team].name}: drag your counters into place, then tap Done.`;
+  $('spDone').disabled = false;
 }
-function spTap(x, y) {
+function spGrab(x, y) {
   const sp = M.sp;
   const team = sp.stage === 'attack' ? sp.att : sp.def;
   let best = null, bd = 1e9;
@@ -560,60 +609,62 @@ function spTap(x, y) {
     const dd = Math.hypot(p[0] - x, p[1] - y);
     if (dd < bd) { bd = dd; best = b; }
   }
-  if (!best || bd > Math.max(26, renderer.k * 30)) return;
-  const i = sp.picks.indexOf(best.id);
-  if (i >= 0) sp.picks.splice(i, 1);
-  else if (sp.picks.length < sp.need) sp.picks.push(best.id);
+  if (!best || bd > Math.max(26, renderer.k * 32)) return false;
+  sp.drag = best.id;
   sfx.tick();
-  spText();
+  return true;
 }
-function spAutoPick() {
+function spMove(x, y) {
   const sp = M.sp;
-  const team = sp.stage === 'attack' ? sp.att : sp.def;
-  sp.picks = cpuCornerPicks(M.engine, team, sp.stage === 'attack', sp.need, sp.takerId, sp.x0);
-  spText();
+  const b = M.engine.byId(sp.drag);
+  const p = renderer.unproject(x, y);
+  if (!b || !p) return;
+  const c = spClamp(p.x, p.z);
+  b.x = c.x; b.z = c.z;
+}
+function spDrop() {
+  const sp = M.sp;
+  const b = M.engine.byId(sp.drag);
+  sp.drag = null;
+  if (!b) return;
+  const p = spFree(b, b.x, b.z);
+  b.x = p.x; b.z = p.z;
+  if (!sp.picks.includes(b.id)) sp.picks.push(b.id);
 }
 function spConfirm() {
-  const sp = M.sp, E = M.engine;
-  const spots = sp.stage === 'attack' ? SP_ATTACK : SP_DEFEND;
-  sp.picks.forEach((id, i) => {
-    const b = E.byId(id);
-    b.x = sp.x0 + sp.sgn * spots[i][0];
-    b.z = W / 2 + spots[i][1] * -sp.side;
-    b.vx = b.vz = 0;
-  });
-  // move anyone else out of the way of the counters just placed
-  const placed = sp.picks.map(id => E.byId(id)).concat([E.byId(sp.takerId)]);
-  for (let pass = 0; pass < 6; pass++) {
-    for (const b of E.counters()) {
-      if (placed.includes(b) && sp.stage === 'attack') continue;
-      if (sp.picks.includes(b.id) || b.id === sp.takerId) continue;
-      for (const o of E.all()) {
-        if (o === b) continue;
-        const dd = Math.hypot(b.x - o.x, b.z - o.z), min = b.r + o.r + 2;
-        if (dd < min) {
-          const k = min / (dd || 1);
-          b.x = Math.min(L - b.r, Math.max(b.r, o.x + (b.x - o.x) * k + (dd ? 0 : min)));
-          b.z = Math.min(W - b.r, Math.max(b.r, o.z + (b.z - o.z) * k));
-        }
-      }
-    }
-  }
-  if (sp.stage === 'attack') { sp.stage = 'defend'; spNextStage(); return; }
-  // both teams are set: the taker plays
+  const sp = M.sp;
   $('spPanel').classList.add('hidden');
+  if (sp.stage === 'attack') { sp.stage = 'defend'; spStage(); return; }
+  const E = M.engine;
   const taker = E.byId(sp.takerId);
   M.sp = null;
-  queueCall('CORNER KICK', `Only ${label(taker)} can press. Use the curve to bend it in!`, 'blue');
-  runCalls(() => {
-    setTurn(sp.att, 1);
-    M.turn.onlyId = taker.id;
-    if (M.cpu) M.cpu.onlyId = taker.id;
-    else { selectedId = taker.id; aim = norm2(sp.x0 + sp.sgn * SPOT_D - taker.x, W / 2 - taker.z); }
-  });
+  setTurn(sp.att, 1);
+  M.turn.onlyId = taker.id;
+  if (!M.cpu) { selectedId = taker.id; aim = norm2(sp.x0 + sp.sgn * SPOT_D - taker.x, W / 2 - taker.z); }
 }
-$('spAuto').addEventListener('click', () => { if (M && M.sp) spAutoPick(); });
-$('spDone').addEventListener('click', () => { if (M && M.sp && M.sp.picks.length === M.sp.need) { $('spPanel').classList.add('hidden'); spConfirm(); } });
+$('spAuto').addEventListener('click', () => { if (M && M.sp) spStage(); });
+$('spDone').addEventListener('click', () => { if (M && M.sp) spConfirm(); });
+
+// ---------- goal kicks ----------
+// The keeper always takes a goal kick. After a corner, both teams first go back to their formation.
+function setupGoalKick(team, reset) {
+  const E = M.engine;
+  if (reset) E.resetFormation(M.teams);
+  const gx = team === 0 ? SIX_D : L - SIX_D;
+  E.placeBall(gx, W / 2);
+  const gk = E.counters().find(b => b.team === team && b.pos === 'GK');
+  if (gk) {
+    gk.x = team === 0 ? gx - (gk.r + BALL_R + 4) : gx + (gk.r + BALL_R + 4);
+    gk.z = W / 2; gk.vx = gk.vz = 0;
+  }
+  return gk;
+}
+function goalKickTurn(team, gk, presses) {
+  setTurn(team, presses);
+  if (!gk || gk.removed) return;
+  M.turn.onlyId = gk.id;
+  if (!M.cpu) { selectedId = gk.id; aim = { x: team === 0 ? 1 : -1, z: 0 }; }
+}
 
 // ---------- free kick with a wall ----------
 // The ball goes where the foul happened. Three counters of the team that fouled form a wall between the ball and their goal.
@@ -665,7 +716,6 @@ function clearSixYardBoxes() {
     }
     moved.push(b);
   }
-  if (moved.length) queueCall('6-YARD BOX', `Only the keeper can stay in his own 6-yard box. ${moved.map(label).join(', ')} moved to the edge of the box.`, 'gold');
 }
 
 // ---------- objectives and XP ----------
@@ -696,7 +746,7 @@ function showCall(c) {
   $('callText').textContent = c.text || '';
   el.classList.remove('hidden');
   void el.offsetWidth;
-  M.callTimer = c.long ? 2.6 : 2.0;
+  M.callTimer = c.long ? 2.3 : 1.4;
   if (c.style === 'red') sfx.card();
 }
 function nextCall() {
@@ -747,18 +797,18 @@ function resolveShot() {
     if (M.fouls[team] >= 3) {
       M.fouls[team] = 0;
       penaltyFor = opp;
-      if (me.pos === 'GK') queueCall('PENALTY', `Third foul this half by ${M.teams[team].name}. Goalkeepers do not get cards. ${M.teams[opp].name} take a penalty.`, 'orange');
-      else if (M.half === 1 && !me.yellow) { me.yellow = true; queueCall('PENALTY + YELLOW', `Third foul this half. ${label(me)} is booked. ${M.teams[opp].name} take a penalty.`, 'gold'); }
-      else { me.removed = true; queueCall('PENALTY + RED', `${M.half === 1 ? 'Second yellow card' : 'Third foul of the second half'}. ${label(me)} is sent off. ${M.teams[opp].name} take a penalty.`, 'red'); }
+      if (me.pos === 'GK') queueCall('PENALTY', `Third foul · ${M.teams[opp].name}`, 'orange');
+      else if (M.half === 1 && !me.yellow) { me.yellow = true; queueCall('PENALTY + YELLOW', `Third foul · ${label(me)} booked`, 'gold'); }
+      else { me.removed = true; queueCall('PENALTY + RED', `${label(me)} sent off`, 'red'); }
     } else if (E.inBox(team, shot.foul.x, shot.foul.z)) {
       penaltyFor = opp;
-      queueCall('PENALTY!', `${label(me)} hit an opponent before the ball, inside the 18-yard box. Fouls this half: ${M.fouls[team]} of 3.`, 'orange');
+      queueCall('PENALTY!', `Foul in the box · ${label(me)}`, 'orange');
     } else if (opp === 0 ? shot.foul.x > L * 2 / 3 : shot.foul.x < L / 3) {
       freeKick = { x: shot.foul.x, z: shot.foul.z };
-      queueCall('FREE KICK', `${label(me)} hit an ${M.teams[opp].name} counter before the ball, near goal. ${M.teams[team].name} set a wall. Fouls this half: ${M.fouls[team]} of 3.`, 'orange');
+      queueCall('FREE KICK', `${M.teams[opp].name} · fouls ${M.fouls[team]}/3`, 'orange');
     } else {
       twoPresses = true;
-      queueCall('FOUL!', `${label(me)} hit an ${M.teams[opp].name} counter before the ball. ${M.teams[opp].name} get 2 presses. Fouls this half: ${M.fouls[team]} of 3.`, 'orange');
+      queueCall('FOUL!', `2 presses to ${M.teams[opp].name} · fouls ${M.fouls[team]}/3`, 'orange');
     }
   }
   // stats
@@ -774,7 +824,7 @@ function resolveShot() {
   // a goal
   if (shot.goal != null) {
     if (shot.foul) {
-      queueCall('NO GOAL', 'The goal does not count because of the foul.', 'red');
+      queueCall('NO GOAL', 'Foul before the goal', 'red');
       const defending = shot.goal;
       E.placeBall(defending === 0 ? SIX_D : L - SIX_D, W / 2);
       return runCalls(() => afterPlay(penaltyFor, () => setTurn(opp, 2)));
@@ -784,6 +834,8 @@ function resolveShot() {
   }
   // only keepers may stay in their own 6-yard box
   clearSixYardBoxes();
+  // a corner is "live" until the ball is cleared away from that box
+  if (M.cornerLive && Math.abs(E.ball.x - (M.cornerDef === 0 ? 0 : L)) > 330) M.cornerLive = false;
   // ball over the goal line: corner if the defending team touched it last, else goal kick
   let next;
   if (shot.goalkick != null) {
@@ -795,13 +847,15 @@ function resolveShot() {
       const cx = defending === 0 ? BALL_R + 2 : L - BALL_R - 2;
       const cz = E.ball.z < W / 2 ? BALL_R + 2 : W - BALL_R - 2;
       E.placeBall(cx, cz);
-      queueCall('CORNER', `${label(last)} put it behind their own goal line. Corner to ${M.teams[attacking].name}.`, 'blue');
+      queueCall('CORNER', M.teams[attacking].name, 'blue');
       next = () => startCorner(attacking, defending, cx, cz);
     } else {
-      E.placeBall(defending === 0 ? SIX_D : L - SIX_D, W / 2);
-      queueCall('GOAL KICK', `Ball over the goal line. ${M.teams[defending].name} restart from their 6-yard box.`, 'blue');
-      next = () => setTurn(defending, twoPresses && defending === opp ? 2 : 1);
+      const reset = !!M.cornerLive;
+      const gk = setupGoalKick(defending, reset);
+      queueCall('GOAL KICK', M.teams[defending].name, 'blue');
+      next = () => goalKickTurn(defending, gk, twoPresses && defending === opp ? 2 : 1);
     }
+    M.cornerLive = false;
   } else if (freeKick) {
     setupFreeKick(freeKick, opp);
     next = () => setTurn(opp, 1);
@@ -849,7 +903,7 @@ function scoreGoal(scorerTeam, penaltyFor, byPenaltyKicker) {
   sfx.goal();
   setTimeout(() => sfx.drums(), 500);
   const text = scorer ? (own ? `Own goal by ${label(scorer)}.` : `Number ${scorer.num}, ${scorer.name}, scores!${assist ? ` Assist: number ${assist.num}, ${assist.name}.` : ''}`) : '';
-  M.calls.unshift(perfect ? { title: 'PERFECT CURVE!', text: text + ' What a bend! +' + XP.perfectCurve + ' XP', style: 'orange', long: true } : { title: 'GOAL!', text, style: '', long: true });
+  M.calls.unshift(perfect ? { title: 'PERFECT CURVE!', text: text + ' +' + XP.perfectCurve + ' XP', style: 'orange', long: true } : { title: 'GOAL!', text, style: '', long: true });
   const conceding = 1 - scorerTeam;
   runCalls(() => {
     const finish = () => {
@@ -863,6 +917,7 @@ function scoreGoal(scorerTeam, penaltyFor, byPenaltyKicker) {
 }
 
 function kickoffAfterGoal(team) {
+  if (M) M.cornerLive = false;
   if (M.clock <= 0) { endHalf(); return; }
   M.engine.resetFormation(M.teams);
   sfx.whistle();
@@ -897,12 +952,13 @@ function applyFrame(fr) {
 // ---------- time out ----------
 function timeout() {
   const opp = 1 - M.turn.team;
-  queueCall('TIME UP', `No press in ${TURN_TIME} seconds. ${M.teams[opp].name} get 2 presses.`, 'orange');
+  queueCall('TIME UP', `2 presses to ${M.teams[opp].name}`, 'orange');
   runCalls(() => afterPlay(null, () => setTurn(opp, 2)));
 }
 
 // ---------- halves ----------
 function endHalf() {
+  if (M) M.cornerLive = false;
   sfx.whistle(true);
   selectedId = null;
   if (M.half === 1) {
@@ -1016,6 +1072,7 @@ $('playAgain').addEventListener('click', () => { buildPrematch(); showScreen('pr
 
 // ---------- penalties ----------
 function startPenalty(kickTeam, context, then) {
+  if (M) M.cornerLive = false;
   const E = M.engine;
   const kicker = E.counters().find(b => b.team === kickTeam && b.num === 9) || E.counters().find(b => b.team === kickTeam && b.pos === 'FWD') || E.counters().find(b => b.team === kickTeam && b.pos !== 'GK') || E.counters().find(b => b.team === kickTeam);
   const keeper = E.counters().find(b => b.team !== kickTeam && b.pos === 'GK') || E.counters().find(b => b.team !== kickTeam);
@@ -1141,9 +1198,9 @@ function finishPenalty(scored) {
   } else {
     // saved or missed: goal kick to the keeper's team
     const d = p.keeperTeam;
-    M.engine.placeBall(d === 0 ? SIX_D : L - SIX_D, W / 2);
-    queueCall('GOAL KICK', `${M.teams[d].name} restart from their 6-yard box.`, 'blue');
-    runCalls(() => { if (M.clock <= 0) endHalf(); else setTurn(d, 1); });
+    const gk = setupGoalKick(d, false);
+    queueCall('GOAL KICK', M.teams[d].name, 'blue');
+    runCalls(() => { if (M.clock <= 0) endHalf(); else goalKickTurn(d, gk, 1); });
   }
 }
 function scoreGoalFromPenalty(p) {
@@ -1230,7 +1287,14 @@ function updateHud() {
   setText('clock', fmtTime(M.clock));
   setHTML('foulsA', dots(M.fouls[0], 0));
   setHTML('foulsB', dots(M.fouls[1], 1));
-  if (M.turn) {
+  if (M.phase === 'setpiece' && M.sp) {
+    setText('turnName', M.sp.stage === 'attack' ? 'CORNER KICK · ATTACK' : 'CORNER KICK · DEFEND');
+    setText('turnPresses', '');
+    setText('turnTimer', Math.ceil(Math.max(0, M.sp.timer)) + 's');
+    $('turnBar').style.width = (Math.max(0, M.sp.timer) / 30 * 100) + '%';
+    setText('chipName', 'Drag your counters into place');
+    $('chipHint').style.display = 'none';
+  } else if (M.turn) {
     const t = M.teams[M.turn.team];
     setText('turnName', M.cpu ? 'COMPUTER IS THINKING...' : `${t.name.toUpperCase()} TO PLAY`);
     setText('turnPresses', M.turn.presses > 1 && M.phase === 'aim' ? `${M.turn.presses} presses ·` : '');
@@ -1240,7 +1304,8 @@ function updateHud() {
   }
   const sel = selectedId != null ? M.engine.byId(selectedId) : null;
   const chipCap = $('chipCap');
-  if (sel) {
+  if (M.phase === 'setpiece' && M.sp) { /* set above */ }
+  else if (sel) {
     setText('chipName', `${label(sel)} · ${sel.pos}`);
     setText('chipHint', M.cpu ? 'The computer is about to press.' : 'Drag on the pitch to aim, then pull the spring and let go.');
     chipCap.textContent = sel.num;
@@ -1254,6 +1319,7 @@ function updateHud() {
     chipCap.style.color = M.turn ? TEAM_STYLE[M.turn.team].text : '#fff';
   }
   $('plunger').classList.toggle('disabled', !plungerEnabled());
+  if (!(M.phase === 'setpiece' && M.sp)) $('chipHint').style.display = (M.turnCount || 0) <= 4 ? '' : 'none';
   $('curve').classList.toggle('disabled', !curveEnabled());
 }
 
@@ -1269,7 +1335,7 @@ function update(dt) {
     M.turn.timer -= dt;
     if (M.turn.timer <= 0) { selectedId = null; M.phase = 'call'; timeout(); }
   } else if (ph === 'setpiece') {
-    if (M.sp) { M.sp.timer -= dt; if (M.sp.timer <= 0) { spAutoPick(); $('spPanel').classList.add('hidden'); spConfirm(); } }
+    if (M.sp) { M.sp.timer -= dt; if (M.sp.timer <= 0) spConfirm(); }
   } else if (ph === 'moving') {
     acc += dt;
     let n = 0;
@@ -1324,7 +1390,7 @@ function frame(now) {
         bodies: M.engine.bodies, ball: M.engine.ball, time: now / 1000,
         selectedId: M.phase === 'aim' ? selectedId : null,
         aim: settings.aim && M.phase === 'aim' && selectedId != null ? aim : null,
-        picks: M.sp ? M.sp.picks.map(id => ({ id, color: M.sp.stage === 'attack' ? '#F2B632' : '#6FC3FF' })).concat([{ id: M.sp.takerId, color: '#FFFFFF' }]) : null,
+        picks: M.sp ? M.sp.picks.map(id => ({ id, color: M.sp.drag === id ? '#FFFFFF' : M.sp.stage === 'attack' ? '#FFC83D' : '#6FC3FF' })).concat([{ id: M.sp.takerId, color: '#FFFFFF' }]) : null,
         curve: M.phase === 'aim' && selectedId != null && aim ? { dir: aim, amount: curve, rate: CURVE_RATE } : null
       });
     }

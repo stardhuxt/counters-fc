@@ -343,3 +343,5 @@ select option{background:#141B52}
 #home.hero .tile.t-pens{background:linear-gradient(145deg,#FFB35C 0%,#FF6B3D 55%,#D9402A 100%)}
 .bigbtn{white-space:nowrap}
 .brand b{font-family:'Lilita One',sans-serif;font-weight:400;font-size:18px;letter-spacing:.03em}
+/* every screen fits the phone: no scrolling. A screen too tall is scaled down to fit. */
+.screen{inset:auto;left:0;top:0;width:calc(100vw / var(--s,1));height:calc(100dvh / var(--s,1));transform:scale(var(--s,1));transform-origin:0 0;overflow:hidden}
