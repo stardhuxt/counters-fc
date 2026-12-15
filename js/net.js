@@ -10,6 +10,12 @@ export const NET_CONFIG = {
   key: 'sb_publishable_icQe1mnmmCzWL0jErjK0nw_Vpjg4XeM'
 };
 
+// Player accounts and match records (a separate Supabase project). Public address and public key only.
+export const ACCOUNT_CONFIG = {
+  url: '',
+  key: ''
+};
+
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   // no 0/O or 1/I/L, so codes are easy to read out
 export function makeCode() {
   let c = '';

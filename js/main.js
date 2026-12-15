@@ -5,6 +5,9 @@ import { drawPenalty } from './penalty.js';
 import { sfx, setVolume, setCrowd, unlock } from './audio.js';
 import { pickNames } from './names.js';
 import { openRoom, makeCode, cleanCode } from './net.js';
+import { AVATARS, avatarById, avatarSVG } from './avatars.js';
+import { initAccounts, accountsReady, onAccountChange, me as _me, signUp, signIn, signOut, setAvatar, saveMatch, myRecord, headToHead, recentMatches } from './account.js';
+import * as ACC from './account.js';
 import { LEVELS, search, cpuPenaltyKick, cpuPenaltyDive, cpuCornerPicks } from './ai.js';
 
 const $ = id => document.getElementById(id);
@@ -100,10 +103,12 @@ document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click'
   unlock();
   const was = setup.mode;
   setup.mode = b.dataset.mode;
-  $('typeBlock').classList.toggle('hidden', setup.mode === 'shootout');
-  $('levelRow').classList.toggle('hidden', setup.mode !== 'cpu');
-  if (setup.mode === 'cpu' && was !== 'cpu') setup.teams[1].name = 'Computer';
-  if (setup.mode !== 'cpu' && setup.teams[1].name === 'Computer') setup.teams[1].name = 'Akwaaba United';
+  $('typeBlock').classList.remove('hidden');
+  ['timedPills', 'firstPills'].forEach(id => $(id).parentElement.classList.toggle('hidden', setup.mode === 'shootout'));
+  $('levelRow').classList.toggle('hidden', setup.mode !== 'cpu' && setup.mode !== 'shootout');
+  const vsCpu = setup.mode === 'cpu' || setup.mode === 'shootout';
+  if (vsCpu) setup.teams[1].name = 'Computer';
+  if (!vsCpu && setup.teams[1].name === 'Computer') setup.teams[1].name = 'Akwaaba United';
   buildSetup();
   showScreen('setup');
 }));
@@ -219,8 +224,9 @@ function buildPrematch() {
   applyTeamColours();
   const st = STADIUMS[setup.stadium];
   $('pmStadium').textContent = st.theme === 'stadium' ? `${st.name}, ${st.city}` : st.name;
-  $('pmInfo').textContent = setup.mode === 'shootout' ? 'Penalty shootout · five kicks each' :
-    setup.kind === 'timed' ? `${setup.minutes} min · two halves of ${fmtTime(setup.minutes * 30)}` : `First to ${setup.goals} goals · ${setup.minutes} min limit`;
+  const h2h = NET && NET.role === 'host' && NET.h2h ? ` · Head to head: you ${NET.h2h.w}, draws ${NET.h2h.d}, ${setup.teams[1].name} ${NET.h2h.l}` : '';
+  $('pmInfo').textContent = (setup.mode === 'shootout' ? 'Penalty shootout · five kicks each' :
+    setup.kind === 'timed' ? `${setup.minutes} min · two halves of ${fmtTime(setup.minutes * 30)}` : `First to ${setup.goals} goals · ${setup.minutes} min limit`) + h2h;
   ['A', 'B'].forEach((k, i) => {
     const el = $('pm' + k);
     const t = setup.teams[i];
@@ -270,7 +276,7 @@ function startMatch(preset) {
   M = {
     engine, teams, mode: setup.mode, kind: setup.kind, target: setup.kind === 'first' ? setup.goals : null,
     score: [0, 0], half: 1, halfLen, clock: halfLen, kickoffFirst: coinTeam,
-    cpuTeam: setup.mode === 'cpu' ? 1 : null, online: !!NET, level: setup.level, cpu: null, penHistory: [0, 0, 0],
+    cpuTeam: setup.mode === 'cpu' || setup.mode === 'shootout' ? 1 : null, autoKeeper: setup.mode === 'shootout', online: !!NET, level: setup.level, cpu: null, penHistory: [0, 0, 0],
     fouls: [0, 0], stats: [[newStats(), newStats()], [newStats(), newStats()]],
     players: {}, goals: [], touches: [], phase: 'aim', turn: null, shot: null, frames: [],
     calls: [], callTimer: 0, afterCalls: null, replayIdx: 0, pen: null, so: null, paused: false
@@ -1036,13 +1042,44 @@ function fullTime(afterShootout) {
   if (!afterShootout && M.mode !== 'shootout' && M.score[0] === M.score[1]) {
     $('drawScore').textContent = `${M.teams[0].name} ${M.score[0]} : ${M.score[1]} ${M.teams[1].name}`;
     $('drawEndText').textContent = `The result stays ${M.score[0]} : ${M.score[1]}`;
+    $('drawVotes').textContent = '';
+    if (NET) { M.drawVote = { v: [null, null], left: 20 }; drawVoteText(); }
     showScreen('draw');
     return;
   }
   showResults();
 }
-$('drawPens').addEventListener('click', () => drawChoice('pens'));
-$('drawEnd').addEventListener('click', () => drawChoice('end'));
+$('drawPens').addEventListener('click', () => { if (NET && NET.role === 'host') drawVote(0, 'pens'); else if (!NET) drawChoice('pens'); });
+$('drawEnd').addEventListener('click', () => { if (NET && NET.role === 'host') drawVote(0, 'end'); else if (!NET) drawChoice('end'); });
+// online: both players vote. Same choice: done. Different choices: 10 seconds, then the game picks one at random.
+function drawVote(team, c) {
+  const dv = M && M.drawVote;
+  if (!dv || M.drawDone) return;
+  dv.v[team] = c;
+  if (dv.v[0] && dv.v[1]) {
+    if (dv.v[0] === dv.v[1]) { M.drawVote = null; drawChoice(c); return; }
+    dv.left = Math.min(dv.left, 10); dv.split = true;
+  }
+  drawVoteText();
+}
+function drawVoteTick(dt) {
+  const dv = M.drawVote;
+  dv.left -= dt;
+  if (dv.left <= 0) {
+    const votes = dv.v.filter(Boolean);
+    const pick = votes.length ? votes[Math.floor(Math.random() * votes.length)] : (Math.random() < 0.5 ? 'pens' : 'end');
+    M.drawVote = null;
+    drawChoice(pick);
+    return;
+  }
+  drawVoteText();
+}
+function drawVoteText() {
+  const dv = M.drawVote; if (!dv) return;
+  const say = c => c === 'pens' ? 'Penalties' : c === 'end' ? 'End as a draw' : 'choosing...';
+  const t = `${M.teams[0].name}: ${say(dv.v[0])} · ${M.teams[1].name}: ${say(dv.v[1])} · ${dv.split ? 'You disagree: random pick in ' : ''}${Math.ceil(dv.left)}s`;
+  if (t !== M.drawVoteLast) { M.drawVoteLast = t; $('drawVotes').textContent = t; }
+}
 function drawChoice(c) {
   if (!M || M.phase !== 'fulltime' || M.so || M.drawDone) return;
   M.drawDone = true;
@@ -1073,6 +1110,11 @@ function objectivesHTML() {
 }
 
 function showResults() {
+  if (NET && NET.role === 'host' && !M.saved && NET.guestUid && ACC.me) {
+    M.saved = true;
+    saveMatch({ guestId: NET.guestUid, hostGoals: M.score[0], guestGoals: M.score[1], pensHost: M.so ? M.so.made[0] : null, pensGuest: M.so ? M.so.made[1] : null })
+      .then(() => { refreshMe(); if (NET) NET.room.send({ t: 'saved' }); }).catch(() => {});
+  }
   const s = M.score;
   let title;
   if (M.so) {
@@ -1131,6 +1173,8 @@ function startPenalty(kickTeam, context, then) {
     const k = cpuPenaltyKick(M.level);
     M.pen.kickSide = k.side; M.pen.power = k.power;
     M.pen.stage = 'keeper';
+    // Penalty Shootout mode: your keeper dives by himself
+    if (M.autoKeeper) { M.pen.stage = 'autokeep'; M.pen.autoT = 1.1; }
   }
   updatePenaltyUI();
   sfx.whistle();
@@ -1151,7 +1195,10 @@ function updatePenaltyUI() {
   $('penSides').classList.toggle('hidden', !sidesVisible);
   $('penTimer').classList.toggle('hidden', !sidesVisible);
   $('plunger').classList.toggle('hidden', p.stage !== 'kick-pull' || !penMine(p));
-  if (keeperStage) {
+  if (p.stage === 'autokeep') {
+    $('penWho').textContent = `Kicker: ${label(p.kicker)} (${kickT.short})`;
+    $('penHelp').textContent = 'The computer shoots. Your keeper dives...';
+  } else if (keeperStage) {
     $('penWho').textContent = `${keepT.name} keeper #${p.keeperNum}`;
     $('penHelp').textContent = M.cpuTeam === p.kickTeam ? 'The computer has chosen its kick. Where will you dive?' : 'Where will you dive? The kicker has already chosen and cannot see your choice.';
   } else {
@@ -1164,6 +1211,7 @@ function updatePenaltyUI() {
   }
   p.zoneLabels = keeperStage ? ['DIVE LEFT', 'STAY MIDDLE', 'DIVE RIGHT'] : ['LEFT', 'MIDDLE', 'RIGHT'];
   p.showZone = keeperStage ? p.keeperSide : p.kickSide;
+  if (p.stage === 'autokeep') p.showZone = null;
   if (NET && !penMine(p) && p.stage !== 'anim') p.showZone = null;
 }
 $('penSides').querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => {
@@ -1398,6 +1446,7 @@ function updateHud() {
 function update(dt) {
   if (M && NET && NET.role === 'guest') { guestUpdate(dt); return; }
   if (!M || M.paused) return;
+  if (M.drawVote) drawVoteTick(dt);
   const ph = M.phase;
   const clockRuns = ph === 'aim' || ph === 'moving';
   if (clockRuns && M.clock > 0) M.clock -= dt;
@@ -1443,6 +1492,9 @@ function update(dt) {
         if (p.stage === 'keeper') { p.keeperSide = 1; launchPenalty(); }
         else { if (p.kickSide == null) p.kickSide = 1; pull = null; resetPlunger(); penaltyKick(0.3); }
       }
+    } else if (p.stage === 'autokeep') {
+      p.autoT -= dt;
+      if (p.autoT <= 0) { p.keeperSide = Math.floor(Math.random() * 3); launchPenalty(); }
     } else if (p.stage === 'anim') {
       p.t += dt / 0.9;
       if (p.t >= 1) { p.t = 1; penaltyResult(); }
@@ -1530,7 +1582,7 @@ $('onJoin').addEventListener('click', () => {
   netLeave();
   const name = ($('onName').value || 'Away Stars').trim().slice(0, 20);
   NET = { role: 'guest', code, joined: false, frames: [], pb: null, lastState: null };
-  NET.room = openRoom(code, 'guest', guestMsg, n => { if (!NET) return; NET.peers = n; if (n >= 2 && !NET.joined) { NET.joined = true; NET.room.send({ t: 'join', name }); } if (n < 2 && M && NET.joined) peerLeft(); });
+  NET.room = openRoom(code, 'guest', guestMsg, n => { if (!NET) return; NET.peers = n; if (n >= 2 && !NET.joined) { NET.joined = true; NET.room.send({ t: 'join', name: ACC.me ? ACC.me.game_name : name, uid: ACC.me ? ACC.me.id : null, avatar: ACC.me ? ACC.me.avatar : null }); } if (n < 2 && M && NET.joined) peerLeft(); });
   netStatus('Looking for the match...', '');
   setTimeout(() => { if (NET && NET.role === 'guest' && !NET.lobby && !M) netStatus('No match found with that code yet. Check the code, and that your friend has created the match.', 'bad'); }, 9000);
 });
@@ -1557,13 +1609,18 @@ function hostMsg(m) {
   if (m.t === 'join') {
     if (M) return;
     NET.guestName = String(m.name || 'Away Stars').slice(0, 20);
+    NET.guestUid = typeof m.uid === 'string' && /^[0-9a-f-]{36}$/i.test(m.uid) ? m.uid : null;
     setup.mode = 'online';
+    if (ACC.me) setup.teams[0].name = ACC.me.game_name;
     setup.teams[1].name = NET.guestName;
+    NET.h2h = null;
+    if (ACC.me && NET.guestUid) headToHead(NET.guestUid).then(r => { if (!NET) return; NET.h2h = r; NET.room.send({ t: 'h2h', w: r.l, d: r.d, l: r.w }); }).catch(() => {});
     if (setup.teams[1].colour === setup.teams[0].colour) setup.teams[1].colour = (setup.teams[0].colour + 1) % PALETTE.length;
-    $('typeBlock').classList.remove('hidden'); $('levelRow').classList.add('hidden');
+    $('typeBlock').classList.remove('hidden'); $('levelRow').classList.add('hidden'); ['timedPills', 'firstPills'].forEach(id => $(id).parentElement.classList.remove('hidden'));
     buildSetup();
     showScreen('setup');
     NET.room.send({ t: 'lobby', host: setup.teams[0].name });
+    netStatus(`${NET.guestName} joined! Choose the stadium and kick off.`, 'ok');
     return;
   }
   if (!M) return;
@@ -1586,7 +1643,7 @@ function hostMsg(m) {
   } else if (m.t === 'spreset' && M.sp) spStage();
   else if (m.t === 'skip' && M.phase === 'replay') endReplay();
   else if (m.t === 'start2') startSecondHalf();
-  else if (m.t === 'draw') drawChoice(m.c === 'pens' ? 'pens' : 'end');
+  else if (m.t === 'draw') drawVote(1, m.c === 'pens' ? 'pens' : 'end');
 }
 
 function hostTick(now) {
@@ -1626,7 +1683,8 @@ function hostState() {
     rp: M.phase === 'replay', hud: !$('hud').classList.contains('hidden'), penui: !$('penUI').classList.contains('hidden'),
     rm: M.engine.bodies.filter(b => b.removed).map(b => b.id), yl: M.engine.bodies.filter(b => b.yellow).map(b => b.id),
     pen, sp: sp ? { st: sp.stage, att: sp.att, def: sp.def, tk: sp.takerId, x0: sp.x0, sgn: sp.sgn, side: sp.side, picks: sp.picks, tm: Math.ceil(sp.timer) } : null,
-    sel: M.turn && M.turn.team === 0 ? selectedId : null
+    sel: M.turn && M.turn.team === 0 ? selectedId : null,
+    dvt: M.drawVote ? $('drawVotes').textContent : ''
   };
 }
 // send a results screen (half time, draw choice, full time) to the friend's phone
@@ -1639,8 +1697,10 @@ function hostSendScreen(id) {
 function guestMsg(m) {
   if (!NET || !m) return;
   if (m.t === 'leave') { peerLeft(); return; }
+  if (m.t === 'saved') { refreshMe(); return; }
   if (m.t === 'neterror') { netStatus('Connection problem. Check your internet and try again.', 'bad'); return; }
-  if (m.t === 'lobby') { NET.lobby = true; netStatus(`Connected! ${String(m.host || 'Your friend').slice(0, 20)} is choosing the stadium. The match starts soon.`, 'ok'); return; }
+  if (m.t === 'lobby') { NET.lobby = true; NET.hostName = String(m.host || 'Your friend').slice(0, 20); netStatus(`Connected! ${NET.hostName} is choosing the stadium. The match starts soon.`, 'ok'); return; }
+  if (m.t === 'h2h') { const w = +m.w | 0, d = +m.d | 0, l = +m.l | 0; netStatus(`Connected! ${NET.hostName || 'Your friend'} is choosing the stadium. Head to head: you ${w} · draws ${d} · ${NET.hostName || 'them'} ${l}.`, 'ok'); return; }
   if (m.t === 'start') {
     unlock();
     NET.frames = []; NET.pb = null; NET.lastState = null;
@@ -1730,6 +1790,7 @@ function guestApplyState(s) {
     M.pen = null; M.so = null; setHudForPenalty(false); $('hud').classList.remove('penmode'); $('penUI').classList.add('hidden');
   }
   // corners
+  if (s.dvt != null && $('drawVotes')) $('drawVotes').textContent = s.dvt;
   if (s.sp) {
     const old = M.sp;
     M.sp = { stage: s.sp.st, att: s.sp.att, def: s.sp.def, takerId: s.sp.tk, x0: s.sp.x0, sgn: s.sp.sgn, side: s.sp.side, picks: s.sp.picks, timer: s.sp.tm, drag: old && old.drag };
@@ -1764,6 +1825,108 @@ function guestUpdate(dt) {
   if (M.pen && M.pen.stage === 'anim') M.pen.t = Math.min(1, (M.pen.t || 0) + dt / 0.9);
   if (M.turn && M.phase === 'aim') M.turn.timer = Math.max(0, M.turn.timer - dt);
 }
+
+// =====================================================================
+// ACCOUNTS: log in / sign up, avatar, profile, records
+// =====================================================================
+let signupAvatar = 'ananse';
+function avatarGrid(el, current, onPick) {
+  el.innerHTML = AVATARS.map(a => `<button type="button" data-av="${a.id}" class="${a.id === current ? 'on' : ''}" title="${a.name}" aria-label="${a.name}">${avatarSVG(a.id, 'grid' + a.id + el.id)}</button>`).join('');
+  el.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { el.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); onPick(b.dataset.av); }));
+}
+function showAvatarInfo(id) {
+  const a = avatarById(id);
+  $('accAvatarBig').innerHTML = avatarSVG(a.id, 'big');
+  $('accAvatarName').textContent = a.name;
+  $('accAvatarNote').textContent = a.note;
+}
+function accMsg(text, kind) { const el = $('accMsg'); el.textContent = text; el.className = 'onstatus' + (kind ? ' ' + kind : ''); el.classList.toggle('hidden', !text); fitScreen($('account')); }
+function setTab(signup) {
+  $('tabLogin').classList.toggle('on', !signup); $('tabSignup').classList.toggle('on', signup);
+  $('loginForm').classList.toggle('hidden', signup); $('signupForm').classList.toggle('hidden', !signup);
+  accMsg('');
+  showAvatarInfo(signup ? signupAvatar : (ACC.me ? ACC.me.avatar : 'ananse'));
+  fitScreen($('account'));
+}
+$('tabLogin').addEventListener('click', () => setTab(false));
+$('tabSignup').addEventListener('click', () => setTab(true));
+avatarGrid($('suAvGrid'), signupAvatar, id => { signupAvatar = id; showAvatarInfo(id); });
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  accMsg('Logging in...');
+  try { await signIn($('liWho').value, $('liPass').value); $('liPass').value = ''; accMsg(''); showScreen('home'); }
+  catch (err) { accMsg(err.message, 'bad'); }
+});
+$('signupForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  accMsg('Creating your account...');
+  try {
+    const r = await signUp({ email: $('suEmail').value.trim(), password: $('suPass').value, gameName: $('suName').value.trim(), avatar: signupAvatar });
+    $('suPass').value = '';
+    if (r.needsConfirm) accMsg('Account created! We sent you an email. Tap the link in it, then log in here.', 'ok');
+    else { accMsg(''); showScreen('home'); }
+  } catch (err) { accMsg(err.message, 'bad'); }
+});
+$('accSkip').addEventListener('click', () => { try { localStorage.setItem('cfc-guest', '1'); } catch (e) { /* storage unavailable */ } showScreen('home'); });
+$('loginChip').addEventListener('click', () => { setTab(false); showScreen('account'); });
+$('meChip').addEventListener('click', openProfile);
+$('logoutBtn').addEventListener('click', async () => { await signOut(); setTab(false); showScreen('account'); });
+
+async function refreshMe() {
+  const u = ACC.me;
+  const can = accountsReady();
+  $('meChip').classList.toggle('hidden', !u);
+  $('loginChip').classList.toggle('hidden', !!u || !can);
+  if (u) {
+    $('meAv').innerHTML = avatarSVG(u.avatar, 'chip');
+    $('meName').textContent = u.game_name;
+    $('meRec').textContent = '';
+    const r = await myRecord().catch(() => null);
+    if (r && ACC.me === u) $('meRec').textContent = `W ${r.w} · D ${r.d} · L ${r.l}`;
+    $('onName').value = u.game_name;
+  }
+  onlineGate();
+}
+onAccountChange(() => refreshMe());
+
+async function openProfile() {
+  const u = ACC.me; if (!u) return;
+  $('pfAv').innerHTML = avatarSVG(u.avatar, 'pf');
+  $('pfName').textContent = u.game_name;
+  avatarGrid($('pfAvGrid'), u.avatar, async id => { $('pfAvNote').textContent = avatarById(id).name + ': ' + avatarById(id).note; await setAvatar(id); $('pfAv').innerHTML = avatarSVG(id, 'pf'); });
+  $('pfAvNote').textContent = avatarById(u.avatar).name + ': ' + avatarById(u.avatar).note;
+  showScreen('profile');
+  const r = await myRecord().catch(() => null);
+  if (r) { $('pfW').textContent = r.w; $('pfD').textContent = r.d; $('pfL').textContent = r.l; }
+  const list = await recentMatches().catch(() => []);
+  if (list.length) {
+    $('pfRecent').innerHTML = list.map(m => {
+      const amHost = m.host_id === u.id;
+      const opp = (amHost ? m.guest : m.host) || { game_name: 'Player' };
+      const mine = amHost ? m.host_goals : m.guest_goals, theirs = amHost ? m.guest_goals : m.host_goals;
+      const res = !m.winner ? 'd' : m.winner === u.id ? 'w' : 'l';
+      const pens = m.pens_host != null ? ` (pens ${amHost ? m.pens_host : m.pens_guest}:${amHost ? m.pens_guest : m.pens_host})` : '';
+      return `<div class="rm"><span class="res ${res}">${res.toUpperCase()}</span><span>${mine} : ${theirs}${pens} vs <b>${escapeHtml(opp.game_name)}</b></span></div>`;
+    }).join('');
+  }
+  fitScreen($('profile'));
+}
+
+// online play needs an account, so wins and head-to-head can be kept
+function onlineGate() {
+  const need = accountsReady() && !ACC.me;
+  $('onCreate').disabled = need; $('onJoin').disabled = need;
+  $('onName').disabled = !!ACC.me;
+  if (need && !NET) netStatus('Log in (or sign up) to play online. Your wins and head-to-head records are saved to your account.', 'bad');
+}
+
+if (accountsReady()) {
+  initAccounts().then(u => {
+    let guest = false; try { guest = localStorage.getItem('cfc-guest') === '1'; } catch (e) { /* storage unavailable */ }
+    if (!u && !guest && !M && !$('home').classList.contains('hidden')) { setTab(false); showScreen('account'); }
+    refreshMe();
+  }).catch(() => refreshMe());
+} else { refreshMe(); }
 
 // test hook used by the automated checks
 window.__cfc = {
