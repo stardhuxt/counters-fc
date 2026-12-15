@@ -79,6 +79,15 @@ export class Engine {
     this.ball = { id: id++, kind: 'ball', x: L / 2, z: W / 2, vx: 0, vz: 0, r: BALL_R, m: 0.38, fric: 0.95, removed: false, inGoal: false, outOfPlay: false };
   }
 
+  // a copy of the pitch the computer can test moves in without touching the real match
+  clone() {
+    const e = new Engine();
+    e.bodies = this.bodies.map(b => ({ ...b }));
+    e.ball = { ...this.ball };
+    e.fricMul = this.fricMul;
+    return e;
+  }
+
   counters() { return this.bodies.filter(b => !b.removed); }
   all() { return [...this.counters(), this.ball]; }
   byId(id) { return id === this.ball.id ? this.ball : this.bodies.find(b => b.id === id); }

@@ -90,8 +90,8 @@
     </div>
     <div class="tiles">
       <button class="tile" data-mode="dininghall"><b>Dining Hall Match</b><span>Two players, one phone</span></button>
-      <button class="tile" disabled><b>Vs Computer</b><span>Beginner, Amateur, Professional</span><em>Next build</em></button>
-      <button class="tile" disabled><b>Training</b><span>Drills that earn XP</span><em>Coming soon</em></button>
+      <button class="tile" data-mode="cpu"><b>Vs Computer</b><span>Beginner, Amateur, Professional</span></button>
+      <button class="tile" disabled><b>Online Play</b><span>Friends on the same Wi-Fi</span><em>Coming soon</em></button>
       <button class="tile" data-mode="shootout"><b>Penalty Shootout</b><span>Five kicks each</span></button>
     </div>
   </div>
@@ -107,6 +107,7 @@
     <div class="panel setupright">
       <div id="typeBlock">
         <span class="lbl">MATCH TYPE</span>
+        <div class="row hidden" id="levelRow"><span class="rowlbl">Computer</span><div class="pills" id="levelPills"></div></div>
         <div class="row"><span class="rowlbl">Timed</span><div class="pills" id="timedPills"></div></div>
         <div class="row"><span class="rowlbl">First to</span><div class="pills" id="firstPills"></div></div>
         <div class="row"><span class="rowlbl">Weather</span><div class="pills" id="weatherPills"></div></div>
@@ -211,7 +212,7 @@
     </div>
     <div class="panel">
       <span class="lbl">ABOUT THIS BUILD</span>
-      <p class="small muted">Build 1: two-player matches and penalty shootouts on one device. Next builds add the computer opponent, squads with upgrades, accounts that save your progress, and training.</p>
+      <p class="small muted">Build 1: two-player matches and penalty shootouts on one device. Play a friend on one phone or the computer at three levels. Next builds add squads with upgrades, accounts that save your progress, and online play.</p>
     </div>
   </div>
 </section>

@@ -4,6 +4,7 @@ import { Renderer, TEAM_STYLE, PALETTE, setTeamColour } from './render.js';
 import { drawPenalty } from './penalty.js';
 import { sfx, setVolume, setCrowd, unlock } from './audio.js';
 import { pickNames } from './names.js';
+import { LEVELS, candidates, evaluate, cpuPenaltyKick, cpuPenaltyDive } from './ai.js';
 
 const $ = id => document.getElementById(id);
 const STEP = 1 / 120;
@@ -43,7 +44,7 @@ const setup = {
     { name: 'Kaneshie Falcons', formation: '4-3-3', colour: 0 },
     { name: 'Akwaaba United', formation: '4-4-2', colour: 1 }
   ],
-  weather: 'day'
+  weather: 'day', level: 'amateur'
 };
 const WEATHER = [['day', 'Day'], ['night', 'Night'], ['harmattan', 'Harmattan'], ['rain', 'Rain']];
 
@@ -79,8 +80,12 @@ function hideScreens() { document.querySelectorAll('.screen').forEach(s => s.cla
 // ---------- home ----------
 document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => {
   unlock();
+  const was = setup.mode;
   setup.mode = b.dataset.mode;
   $('typeBlock').classList.toggle('hidden', setup.mode === 'shootout');
+  $('levelRow').classList.toggle('hidden', setup.mode !== 'cpu');
+  if (setup.mode === 'cpu' && was !== 'cpu') setup.teams[1].name = 'Computer';
+  if (setup.mode !== 'cpu' && setup.teams[1].name === 'Computer') setup.teams[1].name = 'Akwaaba United';
   buildSetup();
   showScreen('setup');
 }));
@@ -116,6 +121,15 @@ function buildSetup() {
     b.innerHTML = `${g} goals<br><span class="tiny muted">${g} min</span>`;
     b.addEventListener('click', () => { setup.kind = 'first'; setup.goals = g; setup.minutes = g; buildSetup(); });
     fp.appendChild(b);
+  });
+  const lp = $('levelPills');
+  lp.innerHTML = '';
+  Object.entries(LEVELS).forEach(([key, lv]) => {
+    const b = document.createElement('button');
+    b.className = 'pill' + (setup.level === key ? ' on' : '');
+    b.textContent = lv.name;
+    b.addEventListener('click', () => { setup.level = key; buildSetup(); });
+    lp.appendChild(b);
   });
   const wp = $('weatherPills');
   wp.innerHTML = '';
@@ -171,7 +185,7 @@ function buildPrematch() {
   ['A', 'B'].forEach((k, i) => {
     const el = $('pm' + k);
     const t = setup.teams[i];
-    el.innerHTML = `<div class="tt"><span class="badge" style="background:${TEAM_STYLE[i].main};color:${TEAM_STYLE[i].text}">${shortName(t.name)}</span><b>${escapeHtml(t.name)}</b><span class="tiny muted">${i ? 'Player 2' : 'Player 1'}</span></div>`;
+    el.innerHTML = `<div class="tt"><span class="badge" style="background:${TEAM_STYLE[i].main};color:${TEAM_STYLE[i].text}">${shortName(t.name)}</span><b>${escapeHtml(t.name)}</b><span class="tiny muted">${i ? (setup.mode === 'cpu' ? 'Computer · ' + LEVELS[setup.level].name : 'Player 2') : 'Player 1'}</span></div>`;
     miniFormation(i, t.formation, el);
     const s = document.createElement('span'); s.className = 'small muted'; s.textContent = t.formation; el.appendChild(s);
   });
@@ -211,6 +225,7 @@ function startMatch() {
   M = {
     engine, teams, mode: setup.mode, kind: setup.kind, target: setup.kind === 'first' ? setup.goals : null,
     score: [0, 0], half: 1, halfLen, clock: halfLen, kickoffFirst: coinTeam,
+    cpuTeam: setup.mode === 'cpu' ? 1 : null, level: setup.level, cpu: null, penHistory: [0, 0, 0],
     fouls: [0, 0], stats: [[newStats(), newStats()], [newStats(), newStats()]],
     players: {}, goals: [], touches: [], phase: 'aim', turn: null, shot: null, frames: [],
     calls: [], callTimer: 0, afterCalls: null, replayIdx: 0, pen: null, so: null, paused: false
@@ -232,12 +247,60 @@ function setTurn(team, presses) {
   selectedId = null; aim = null;
   setCurve(0);
   resetPlunger();
+  M.cpu = team === M.cpuTeam ? { stage: 'wait', t: thinkTime(), list: null, i: 0, best: null, bestScore: -1e12, scores: [] } : null;
+}
+function isCpuTurn() { return !!(M && M.cpu); }
+function thinkTime() { const [a, b] = LEVELS[M.level].think; return a + Math.random() * (b - a); }
+
+// ---------- the computer's turn ----------
+// It waits a moment, tries its presses a few at a time (so the screen never freezes),
+// shows its choice with the aim line, then presses.
+function cpuUpdate(dt) {
+  const c = M.cpu, lv = LEVELS[M.level];
+  if (c.stage === 'wait') {
+    c.t -= dt;
+    if (c.t <= 0.6 && !c.list) { c.list = candidates(M.engine, M.turn.team, M.level, MAX_SPEED); c.stage = 'think'; }
+    return;
+  }
+  if (c.stage === 'think') {
+    const t0 = performance.now();
+    while (c.i < c.list.length && performance.now() - t0 < 9) {
+      const cand = c.list[c.i++];
+      const sc = evaluate(M.engine, M.turn.team, cand, MAX_SPEED);
+      c.scores.push([sc, cand]);
+    }
+    c.t -= dt;
+    if (c.i >= c.list.length && c.t <= 0) {
+      c.scores.sort((a, b) => b[0] - a[0]);
+      let pick = c.scores[0];
+      if (lv.mistake && Math.random() < lv.mistake) pick = c.scores[Math.floor(Math.random() * Math.max(1, Math.ceil(c.scores.length * 0.3)))];
+      if (!pick) { c.stage = 'done'; return; }
+      const cand = { ...pick[1] };
+      // human-like error in the aim
+      const ang = Math.atan2(cand.dz, cand.dx) + (Math.random() - 0.5) * 2 * lv.noise;
+      c.choice = { id: cand.id, dx: Math.cos(ang), dz: Math.sin(ang), power: Math.min(1, Math.max(0.05, cand.power + (Math.random() - 0.5) * lv.noise)), curve: cand.curve };
+      selectedId = c.choice.id; aim = { x: c.choice.dx, z: c.choice.dz };
+      setCurve(c.choice.curve);
+      c.stage = 'show'; c.t = 0.7;
+    }
+    return;
+  }
+  if (c.stage === 'show') {
+    c.t -= dt;
+    if (c.t <= 0) {
+      const ch = c.choice;
+      M.cpu = null;
+      selectedId = ch.id; aim = { x: ch.dx, z: ch.dz };
+      curve = ch.curve;
+      firePress(ch.power);
+    }
+  }
 }
 
 // ---------- input on the pitch ----------
 let pointerMode = null;
 canvas.addEventListener('pointerdown', e => {
-  if (!M || M.paused || M.phase !== 'aim') return;
+  if (!M || M.paused || M.phase !== 'aim' || isCpuTurn()) return;
   canvas.setPointerCapture(e.pointerId);
   const own = M.engine.counters().filter(b => b.team === M.turn.team);
   let best = null, bd = 1e9;
@@ -280,7 +343,7 @@ let pull = null;
 function fullAt() { return 1 - (settings.sens - 1) * 0.06; }
 function plungerEnabled() {
   if (!M || M.paused) return false;
-  if (M.phase === 'aim') return selectedId != null;
+  if (M.phase === 'aim') return selectedId != null && !isCpuTurn();
   if (M.phase === 'penalty') return M.pen && M.pen.stage === 'kick-pull';
   return false;
 }
@@ -341,7 +404,7 @@ function setCurve(v) {
   $('curveVal').textContent = curve === 0 ? 'Straight' : `Bends ${curve < 0 ? 'left' : 'right'} ${Math.round(Math.abs(curve) * 100)}%`;
   curveTrack.setAttribute('aria-valuenow', String(Math.round(curve * 100)));
 }
-function curveEnabled() { return M && !M.paused && M.phase === 'aim' && selectedId != null; }
+function curveEnabled() { return M && !M.paused && M.phase === 'aim' && selectedId != null && !isCpuTurn(); }
 function curveFromX(x) {
   const r = curveTrack.getBoundingClientRect();
   setCurve(((x - r.left) / r.width - 0.5) * 2 * 1.08);
@@ -823,11 +886,17 @@ function startPenalty(kickTeam, context, then) {
   $('hud').classList.add('penmode');
   setHudForPenalty(true);
   $('penUI').classList.remove('hidden');
+  if (M.cpuTeam === kickTeam) {
+    // the computer kicks: it chooses in secret, then you pick your dive
+    const k = cpuPenaltyKick(M.level);
+    M.pen.kickSide = k.side; M.pen.power = k.power;
+    M.pen.stage = 'keeper';
+  }
   updatePenaltyUI();
   sfx.whistle();
 }
 function setHudForPenalty(on) {
-  ['scorebox', 'foulbox', 'turnbox', 'chip', 'pauseBtn', 'curve'].forEach(id => $(id).classList.toggle('hidden', on));
+  ['scorebox', 'foulbox', 'turnbox', 'chip', 'curve'].forEach(id => $(id).classList.toggle('hidden', on));
 }
 function updatePenaltyUI() {
   const p = M.pen;
@@ -844,7 +913,7 @@ function updatePenaltyUI() {
   $('plunger').classList.toggle('hidden', p.stage !== 'kick-pull');
   if (keeperStage) {
     $('penWho').textContent = `${keepT.name} keeper #${p.keeperNum}`;
-    $('penHelp').textContent = 'Where will you dive? The kicker has already chosen and cannot see your choice.';
+    $('penHelp').textContent = M.cpuTeam === p.kickTeam ? 'The computer has chosen its kick. Where will you dive?' : 'Where will you dive? The kicker has already chosen and cannot see your choice.';
   } else {
     $('penWho').textContent = `Kicker: ${label(p.kicker)} (${kickT.short})`;
     $('penHelp').textContent = p.stage === 'kick-side' ? 'Pick a side first.' : 'Pull the spring and let go. The harder you pull, the higher it goes. Into the red and it flies over the bar.';
@@ -864,6 +933,14 @@ function penaltyKick(power) {
   if (p.kickSide == null) return;
   p.power = power;
   sfx.press();
+  if (M.cpuTeam === p.keeperTeam) {
+    // the computer keeper guesses (Professional learns your favourite side)
+    M.penHistory[p.kickSide]++;
+    p.keeperSide = cpuPenaltyDive(M.level, M.penHistory);
+    $('plunger').classList.add('hidden');
+    launchPenalty();
+    return;
+  }
   // two players on one phone: hide the kick and hand over to the keeper
   p.stage = 'pass';
   p.showZone = null;
@@ -1011,9 +1088,9 @@ function updateHud() {
   setHTML('foulsB', dots(M.fouls[1], 1));
   if (M.turn) {
     const t = M.teams[M.turn.team];
-    setText('turnName', `${t.name.toUpperCase()} TO PLAY`);
+    setText('turnName', M.cpu ? 'COMPUTER IS THINKING...' : `${t.name.toUpperCase()} TO PLAY`);
     setText('turnPresses', M.turn.presses > 1 && M.phase === 'aim' ? `${M.turn.presses} presses ·` : '');
-    setText('turnTimer', Math.ceil(Math.max(0, M.turn.timer)) + 's');
+    setText('turnTimer', M.cpu ? '...' : Math.ceil(Math.max(0, M.turn.timer)) + 's');
     $('turnBar').style.width = (Math.max(0, M.turn.timer) / TURN_TIME * 100) + '%';
     $('turnBar').style.background = TEAM_STYLE[M.turn.team].light;
   }
@@ -1021,13 +1098,13 @@ function updateHud() {
   const chipCap = $('chipCap');
   if (sel) {
     setText('chipName', `${label(sel)} · ${sel.pos}`);
-    setText('chipHint', 'Drag on the pitch to aim, then pull the spring and let go.');
+    setText('chipHint', M.cpu ? 'The computer is about to press.' : 'Drag on the pitch to aim, then pull the spring and let go.');
     chipCap.textContent = sel.num;
     chipCap.style.setProperty('--c', sel.pos === 'GK' ? TEAM_STYLE[sel.team].keeper : TEAM_STYLE[sel.team].main);
     chipCap.style.color = sel.pos === 'GK' ? TEAM_STYLE[sel.team].keeperText : TEAM_STYLE[sel.team].text;
   } else {
-    setText('chipName', M.phase === 'aim' ? `${M.teams[M.turn.team].name}: tap one of your counters` : M.phase === 'moving' ? 'In play...' : '');
-    setText('chipHint', 'Tap a counter, aim, pull the spring, let go.');
+    setText('chipName', M.cpu ? 'The computer is choosing its press...' : M.phase === 'aim' ? `${M.teams[M.turn.team].name}: tap one of your counters` : M.phase === 'moving' ? 'In play...' : '');
+    setText('chipHint', M.cpu ? 'Watch its aim line, then it presses.' : 'Tap a counter, aim, pull the spring, let go.');
     chipCap.textContent = M.turn ? M.teams[M.turn.team].short : '';
     chipCap.style.setProperty('--c', M.turn ? TEAM_STYLE[M.turn.team].main : '#1E7A4C');
     chipCap.style.color = M.turn ? TEAM_STYLE[M.turn.team].text : '#fff';
@@ -1044,6 +1121,7 @@ function update(dt) {
   if (clockRuns && M.clock > 0) M.clock -= dt;
   if (ph === 'aim') {
     if (M.clock <= 0) { endHalf(); return; }
+    if (M.cpu) { cpuUpdate(dt); return; }
     M.turn.timer -= dt;
     if (M.turn.timer <= 0) { selectedId = null; M.phase = 'call'; timeout(); }
   } else if (ph === 'moving') {
@@ -1140,6 +1218,7 @@ requestAnimationFrame(frame);
 // test hook used by the automated checks
 window.__cfc = {
   get M() { return M; }, setup, settings,
+  cpuUpdate(dt) { if (M && M.cpu) cpuUpdate(dt); },
   select(id) { selectedId = id; const b = M.engine.byId(id); aim = norm2(M.engine.ball.x - b.x, M.engine.ball.z - b.z); },
   aimDir(x, z) { aim = norm2(x, z); },
   setCurve(v) { setCurve(v); },

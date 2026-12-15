@@ -66,10 +66,10 @@ export class Renderer {
     const T = [L / 2, 0, W * 0.42];
     const f = norm(sub(T, C)), r = norm(cross(f, UP)), u = cross(r, f);
     const raw = p => { const d = sub(p, C); const z = dot(d, f); return [dot(d, r) / z, -dot(d, u) / z, z]; };
-    const pts = [[-60, 0, -10], [L + 60, 0, -10], [-60, 0, W + 30], [L + 60, 0, W + 30]].map(raw);
+    const pts = [[-38, 0, -6], [L + 38, 0, -6], [-38, 0, W + 14], [L + 38, 0, W + 14]].map(raw);
     const minX = Math.min(...pts.map(p => p[0])), maxX = Math.max(...pts.map(p => p[0]));
     const minY = Math.min(...pts.map(p => p[1])), maxY = Math.max(...pts.map(p => p[1]));
-    const areaL = 8, areaR = this.w - 92, areaT = Math.max(58, this.h * 0.15), areaB = this.h - 8;
+    const areaL = 4, areaR = this.w - 80, areaT = Math.max(40, this.h * 0.105), areaB = this.h - 2;
     const S = Math.min((areaR - areaL) / (maxX - minX), (areaB - areaT) / (maxY - minY));
     const ox = (areaL + areaR) / 2 - S * (minX + maxX) / 2;
     const used = S * (maxY - minY), spare = (areaB - areaT) - used;
@@ -197,6 +197,11 @@ export class Renderer {
     const a = theme === 'hall' ? ['#9A6B43', '#8F6139'] : theme === 'compound' ? ['#6E6A60', '#67635A'] : ['#35A862', '#2E9A58'];
     const n = 14;
     for (let i = 0; i < n; i++) this.groundRect(i * L / n, 0, (i + 1) * L / n, W, a[i % 2]);
+    if (theme === 'stadium') {
+      // cross-mowing: lighter squares across the stripes, and a soft shade at the far side
+      for (let i = 0; i < n; i++) for (let j = 0; j < 6; j++) if ((i + j) % 2 === 0) this.groundRect(i * L / n, j * W / 6, (i + 1) * L / n, (j + 1) * W / 6, 'rgba(255,255,255,0.035)');
+      this.groundRect(0, 0, L, W * 0.18, 'rgba(0,0,0,0.05)');
+    }
     const lc = theme === 'stadium' ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.7)';
     const lw = Math.max(1.2, this.k * 2.2);
     this.groundRect(0, 0, L, W, null, lc, lw);
@@ -216,6 +221,27 @@ export class Renderer {
       ctx.strokeStyle = lc; ctx.lineWidth = lw; ctx.stroke();
     }
     this.poly(this.circlePts(L / 2, W / 2, 3.5, 10), lc);
+    // corner arcs
+    for (const [cx, cz, a0] of [[0, 0, 0], [L, 0, Math.PI / 2], [L, W, Math.PI], [0, W, Math.PI * 1.5]]) {
+      const pts = this.circlePts(cx, cz, 14, 8, a0, a0 + Math.PI / 2);
+      const ctx = this.ctx;
+      ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+      ctx.strokeStyle = lc; ctx.lineWidth = lw; ctx.stroke();
+    }
+  }
+
+  // corner flags, drawn after the pitch so they stand up over it
+  drawFlags(time) {
+    const ctx = this.ctx;
+    for (const [cx, cz] of [[0, 0], [L, 0], [L, W], [0, W]]) {
+      const b = this.project([cx, 0, cz]), t = this.project([cx, 42, cz]);
+      ctx.strokeStyle = '#F4F4F0'; ctx.lineWidth = Math.max(1.5, this.k * 1.6);
+      ctx.beginPath(); ctx.moveTo(b[0], b[1]); ctx.lineTo(t[0], t[1]); ctx.stroke();
+      const wave = Math.sin(time * 4 + cx) * 2;
+      const f1 = this.project([cx + (cx ? -1 : 1) * 18, 38 + wave, cz]), f2 = this.project([cx, 30, cz]);
+      ctx.fillStyle = '#F2B632';
+      ctx.beginPath(); ctx.moveTo(t[0], t[1]); ctx.lineTo(f1[0], f1[1]); ctx.lineTo(f2[0], f2[1]); ctx.closePath(); ctx.fill();
+    }
   }
 
   drawGoal(side, part) {
@@ -374,6 +400,7 @@ export class Renderer {
       else this.drawCounter(it, { special: state.specialIds && state.specialIds.has(it.id) });
     }
     this.drawGoal(0, 'front'); this.drawGoal(1, 'front');
+    if (this.theme === 'stadium') this.drawFlags(state.time || 0);
     this.drawWeather(state.time || 0);
   }
 
