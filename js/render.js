@@ -49,32 +49,39 @@ export class Renderer {
   }
 
   setupCamera() {
-    // try a few camera heights: phones keep the low stadium angle, taller screens tilt higher
+    // try many camera heights and distances; keep the one where the pitch covers the most screen,
+    // without looking straight down (it must still feel like a stadium view)
     let best = null;
-    for (const hgt of [560, 660, 780, 920]) {
-      const fit = this.fitCamera(hgt);
-      if (!best || fit.S > best.S * 1.04) best = fit;
-    }
+    for (const hgt of [520, 620, 720, 840, 960, 1100])
+      for (const back of [560, 700, 860, 1040, 1250]) {
+        if (Math.atan2(hgt, back + W * 0.58) > 0.86) continue;   // no steeper than about 49 degrees
+        const fit = this.fitCamera(hgt, back);
+        if (!best || fit.area > best.area * 1.01) best = fit;
+      }
     Object.assign(this, best);
     this.farY = this.project([0, 0, 0])[1];
     // pixels per world unit around the centre spot
     this.k = Math.abs(this.project([L / 2 + 10, 0, W / 2])[0] - this.project([L / 2, 0, W / 2])[0]) / 10;
   }
 
-  fitCamera(hgt) {
-    const C = [L / 2, hgt, W + 640];
+  fitCamera(hgt, back = 640) {
+    const C = [L / 2, hgt, W + back];
     const T = [L / 2, 0, W * 0.42];
     const f = norm(sub(T, C)), r = norm(cross(f, UP)), u = cross(r, f);
     const raw = p => { const d = sub(p, C); const z = dot(d, f); return [dot(d, r) / z, -dot(d, u) / z, z]; };
     const pts = [[-38, 0, -6], [L + 38, 0, -6], [-38, 0, W + 14], [L + 38, 0, W + 14]].map(raw);
     const minX = Math.min(...pts.map(p => p[0])), maxX = Math.max(...pts.map(p => p[0]));
     const minY = Math.min(...pts.map(p => p[1])), maxY = Math.max(...pts.map(p => p[1]));
-    const areaL = 4, areaR = this.w - 80, areaT = Math.max(40, this.h * 0.105), areaB = this.h - 2;
+    const areaL = 4, areaR = this.w - 88, areaT = Math.max(40, this.h * 0.105), areaB = this.h - 2;
     const S = Math.min((areaR - areaL) / (maxX - minX), (areaB - areaT) / (maxY - minY));
     const ox = (areaL + areaR) / 2 - S * (minX + maxX) / 2;
     const used = S * (maxY - minY), spare = (areaB - areaT) - used;
     const oy = areaB - Math.max(0, spare * 0.35) - S * maxY;
-    return { C, f, r, u, S, ox, oy };
+    // screen area covered by the pitch itself
+    const q = [[0, 0, 0], [L, 0, 0], [L, 0, W], [0, 0, W]].map(raw).map(p => [ox + S * p[0], oy + S * p[1]]);
+    let area = 0;
+    for (let i = 0; i < 4; i++) { const a = q[i], b = q[(i + 1) % 4]; area += a[0] * b[1] - b[0] * a[1]; }
+    return { C, f, r, u, S, ox, oy, area: Math.abs(area) / 2 };
   }
 
   rawProject(p) {
@@ -392,6 +399,7 @@ export class Renderer {
     for (const gh of state.ghosts || []) this.drawGhost(gh.x, gh.z);
     const sel = state.bodies.find(b => b.id === state.selectedId);
     if (sel) this.drawRing(sel, '#F2B632', 1.8, 3);
+    for (const pk of state.picks || []) { const b = state.bodies.find(x => x.id === pk.id); if (b) this.drawRing(b, pk.color, 1.6, 2.5); }
     if (sel && state.aim) this.drawAim(sel, state.aim, 150, '#FFE08A');
     if (sel && state.curve && state.curve.amount) this.drawCurvePath(state.ball, state.curve);
     const items = [...state.bodies.filter(b => !b.removed), state.ball].sort((a, b) => a.z - b.z);

@@ -85,6 +85,7 @@ export class Engine {
     e.bodies = this.bodies.map(b => ({ ...b }));
     e.ball = { ...this.ball };
     e.fricMul = this.fricMul;
+    e.sub = 2; // the computer's test runs use a lighter physics step
     return e;
   }
 
@@ -144,7 +145,7 @@ export class Engine {
   }
 
   step(dt) {
-    const sub = 4;
+    const sub = this.sub || 4;
     const h = dt / sub;
     for (let s = 0; s < sub; s++) this.substep(h);
   }

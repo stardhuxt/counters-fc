@@ -225,3 +225,39 @@ input[type=range]{width:100%;accent-color:var(--gold)}
 .swatch{width:30px;height:30px;border-radius:8px;border:2px solid rgba(255,255,255,.75);flex:none;cursor:pointer;box-shadow:inset 0 -6px 0 rgba(0,0,0,.25)}
 #home.hero{background:linear-gradient(90deg,rgba(7,16,12,.82) 0%,rgba(7,16,12,.55) 38%,rgba(7,16,12,.08) 62%,rgba(7,16,12,.2) 100%)}
 #home.hero .tile{background:rgba(17,42,32,.82);backdrop-filter:blur(3px)}
+
+#spPanel{left:50%;transform:translateX(-50%);top:62px;width:min(400px,56vw);padding:9px 12px;display:flex;flex-direction:column;gap:5px;text-align:center;z-index:6}
+#spPanel b{font-family:'Archivo Black',sans-serif;color:var(--gold);font-size:15px;letter-spacing:.04em}
+#spPanel span{font-size:12px;line-height:1.35}
+.sprow{display:flex;gap:8px;justify-content:center}
+.sprow button{min-height:36px;padding:0 16px;border-radius:10px;font-weight:800;font-size:13px;cursor:pointer}
+.ghostbtn{background:transparent;border:1.5px solid rgba(255,255,255,.4);color:var(--text)}
+.smallbtn{background:var(--gold);border:0;color:#0D1F17}
+.smallbtn:disabled{opacity:.4}
+
+.stad .th{background:none;overflow:hidden;height:auto;aspect-ratio:2/1}
+.stad .th svg{display:block;width:100%;height:100%}
+/* pills always fit in one line */
+.pills{min-width:0}
+.pills .pill{min-width:0;padding:0 3px;font-size:11.5px;overflow:hidden;text-overflow:ellipsis}
+.rowlbl{width:58px;flex:none}
+/* wider options column so every button fits on one line */
+.setupright{width:min(360px,46vw)}
+.setupgrid{gap:12px}
+.stadiums{gap:7px}
+.stad{padding:6px}
+.stad b{font-size:11px}
+.pills .pill{font-size:11px;letter-spacing:-.01em;text-overflow:clip}
+/* controls off the pitch: spring and curve share the right-hand column, the hint sits in the top bar */
+#plunger{top:66px;bottom:96px;justify-content:flex-start}
+#track{height:auto;flex:1;min-height:70px}
+#curve{right:calc(6px + var(--safe-r));bottom:8px;width:78px;padding:5px 5px 6px;gap:3px}
+#curve .lbl{font-size:9px}
+#curveTrack{height:24px}
+#curveBall{width:20px;height:20px;top:2px;left:calc(50% - 10px)}
+#curveVal{font-size:9.5px;white-space:normal;text-align:center;line-height:1.1}
+#chip{left:calc(62px + var(--safe-l));top:8px;bottom:auto;max-width:calc(50vw - 200px);padding:5px 10px 5px 5px;gap:8px}
+#chip .cap{width:32px;height:32px;font-size:12px}
+#chipName{font-size:12px}
+#chipHint{font-size:10.5px}
+@media (max-height:420px){#curve{width:78px;padding:4px 5px 5px}#curveTrack{height:22px}#curveBall{width:18px;height:18px;left:calc(50% - 9px)}}

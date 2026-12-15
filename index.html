@@ -35,7 +35,7 @@
   <div id="foulbox" class="hudbox"><span class="lbl">FOULS</span><span id="foulsA" class="dots"></span><span class="sep small"></span><span id="foulsB" class="dots"></span></div>
   <div id="turnbox" class="hudbox">
     <span id="turnName">YOUR TURN</span>
-    <span class="turnline"><span id="turnPresses"></span><span>Press in</span><b id="turnTimer">20s</b></span>
+    <span class="turnline"><span id="turnPresses"></span><span>Press in</span><b id="turnTimer">30s</b></span>
     <span class="tbar"><span id="turnBar"></span></span>
   </div>
   <div id="plunger" class="hudbox disabled">
@@ -59,6 +59,11 @@
   <div id="chip" class="hudbox">
     <span id="chipCap" class="cap small">9</span>
     <span class="chiptext"><b id="chipName">Tap one of your counters</b><span id="chipHint">Tap a counter, aim, pull the spring, let go.</span></span>
+  </div>
+  <div id="spPanel" class="hudbox hidden">
+    <b id="spTitle">CORNER KICK</b>
+    <span id="spText"></span>
+    <div class="sprow"><button id="spAuto" class="ghostbtn" type="button">Auto pick</button><button id="spDone" class="smallbtn" type="button">Done</button></div>
   </div>
   <div id="call" class="hidden"><span id="callTitle">FOUL!</span><span id="callText"></span></div>
   <div id="replayTag" class="hudbox hidden"><span class="dot"></span><b>INSTANT REPLAY</b><span>plays once</span><button id="skipReplay" class="pill gold">Skip</button></div>

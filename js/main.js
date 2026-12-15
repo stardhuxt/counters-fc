@@ -1,28 +1,29 @@
 // Counters FC: game controller (screens, turns, rules, penalties).
-import { Engine, L, W, SIX_D, SIX_HALF, FORMATIONS, BOX_HALF, CURVE_RATE, BALL_R } from './engine.js';
+import { Engine, L, W, SIX_D, SIX_HALF, FORMATIONS, BOX_HALF, CURVE_RATE, BALL_R, SPOT_D } from './engine.js';
 import { Renderer, TEAM_STYLE, PALETTE, setTeamColour } from './render.js';
 import { drawPenalty } from './penalty.js';
 import { sfx, setVolume, setCrowd, unlock } from './audio.js';
 import { pickNames } from './names.js';
-import { LEVELS, candidates, evaluate, cpuPenaltyKick, cpuPenaltyDive } from './ai.js';
+import { LEVELS, search, cpuPenaltyKick, cpuPenaltyDive, cpuCornerPicks } from './ai.js';
 
 const $ = id => document.getElementById(id);
 const STEP = 1 / 120;
 const MAX_SPEED = 1100;
-const TURN_TIME = 20;
+const TURN_TIME = 30;
 const PEN_TIME = 10;
 // XP for objectives in a match (same table as the design document)
 const XP = { press: 1, pressCap: 10, touch: 2, goal: 30, assist: 15, save: 10, onTarget: 5, perfectCurve: 25, cleanSheet: 25, win: 20, motm: 25 };
 const OBJ_LABEL = { goal: 'Goals', assist: 'Assists', onTarget: 'Shots on target', perfectCurve: 'Perfect curves', save: 'Saves', cleanSheet: 'Clean sheet', win: 'Win', motm: 'Man of the match' };
 let curve = 0;
 
+// seat: colour of the stands, roof: colour of the roof line, sky: the picture's sky
 const STADIUMS = [
-  { name: 'Baba Yara Sports Stadium', city: 'Kumasi', theme: 'stadium' },
-  { name: 'Accra Sports Stadium', city: 'Accra', theme: 'stadium' },
-  { name: 'Aliu Mahama Sports Stadium', city: 'Tamale', theme: 'stadium' },
-  { name: 'Cape Coast Sports Stadium', city: 'Cape Coast', theme: 'stadium' },
-  { name: 'Essipong Sports Stadium', city: 'Sekondi-Takoradi', theme: 'stadium' },
-  { name: 'El Wak Stadium', city: 'Accra', theme: 'stadium' },
+  { name: 'Baba Yara Sports Stadium', city: 'Kumasi', theme: 'stadium', seat: '#C8402E', roof: '#E8E2D0', sky: '#3B6FB0' },
+  { name: 'Accra Sports Stadium', city: 'Accra', theme: 'stadium', seat: '#2456B8', roof: '#F2B632', sky: '#4A87C8' },
+  { name: 'Aliu Mahama Sports Stadium', city: 'Tamale', theme: 'stadium', seat: '#1E7A4C', roof: '#D9D4C4', sky: '#C98A4B' },
+  { name: 'Cape Coast Sports Stadium', city: 'Cape Coast', theme: 'stadium', seat: '#3BA3D9', roof: '#FFFFFF', sky: '#5FA0D6' },
+  { name: 'Essipong Sports Stadium', city: 'Sekondi-Takoradi', theme: 'stadium', seat: '#F2C230', roof: '#24282C', sky: '#2F5E96' },
+  { name: 'El Wak Stadium', city: 'Accra', theme: 'stadium', seat: '#7A1F35', roof: '#ECEFEA', sky: '#24395E' },
   { name: 'Dining Hall Table', city: 'Classic', theme: 'hall' },
   { name: 'Compound Floor', city: 'Chalk lines', theme: 'compound' }
 ];
@@ -96,13 +97,33 @@ document.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', 
 }));
 
 // ---------- setup screen ----------
+// a small drawn picture of each ground for the stadium cards
+function stadiumArt(st) {
+  if (st.theme === 'hall') return `<svg viewBox="0 0 120 60" aria-hidden="true"><rect width="120" height="60" fill="#3A2A1E"/><rect y="40" width="120" height="20" fill="#2A1E15"/>
+    <polygon points="12,52 108,52 96,18 24,18" fill="#9A6B43"/><polygon points="12,52 108,52 108,56 12,56" fill="#6E4A2C"/>
+    <line x1="60" y1="18" x2="60" y2="52" stroke="#E8DCC8" stroke-width="1" opacity=".7"/><rect x="26" y="8" width="68" height="6" rx="2" fill="#E8DCC8" opacity=".25"/>
+    ${[[40, 30, '#1E7A4C'], [52, 40, '#1E7A4C'], [70, 28, '#C8402E'], [80, 42, '#C8402E']].map(([x, y, c]) => `<ellipse cx="${x}" cy="${y}" rx="5" ry="3" fill="${c}" stroke="#000" stroke-opacity=".3"/>`).join('')}
+    <circle cx="61" cy="36" r="1.8" fill="#fff"/></svg>`;
+  if (st.theme === 'compound') return `<svg viewBox="0 0 120 60" aria-hidden="true"><rect width="120" height="60" fill="#B98A5C"/><rect y="0" width="120" height="18" fill="#D8B48A"/>
+    <rect x="0" y="12" width="120" height="6" fill="#9C6E48"/><polygon points="6,58 114,58 98,22 22,22" fill="#77736A"/>
+    <g stroke="#F4F1E8" stroke-width="1.2" fill="none" opacity=".9"><polygon points="12,54 108,54 95,25 25,25"/><line x1="60" y1="25" x2="60" y2="54"/><ellipse cx="60" cy="38" rx="9" ry="4"/></g>
+    <rect x="96" y="4" width="14" height="12" fill="#7A4E2D"/><rect x="99" y="7" width="4" height="5" fill="#3A2A1E"/></svg>`;
+  const fans = Array.from({ length: 22 }, (_, i) => `<circle cx="${4 + i * 5.3}" cy="${17 + (i % 2) * 3}" r="1.6" fill="${['#F2B632', '#fff', '#1E7A4C', st.seat][i % 4]}"/>`).join('');
+  return `<svg viewBox="0 0 120 60" aria-hidden="true"><defs><linearGradient id="sk${st.city.length}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${st.sky}"/><stop offset="1" stop-color="#0D1F17"/></linearGradient></defs>
+    <rect width="120" height="60" fill="url(#sk${st.city.length})"/>
+    <path d="M-4 30 Q60 2 124 30 L124 40 L-4 40 Z" fill="${st.seat}"/><path d="M-4 30 Q60 2 124 30" stroke="${st.roof}" stroke-width="3" fill="none"/>${fans}
+    <g fill="#E8E2D0"><rect x="6" y="2" width="2" height="26"/><rect x="2" y="1" width="10" height="4" rx="1"/><rect x="112" y="2" width="2" height="26"/><rect x="108" y="1" width="10" height="4" rx="1"/></g>
+    <polygon points="4,60 116,60 100,32 20,32" fill="#2E9A58"/><polygon points="30,60 46,60 48,32 40,32" fill="#35A862"/><polygon points="74,60 90,60 80,32 72,32" fill="#35A862"/>
+    <g stroke="#fff" stroke-width="1" fill="none" opacity=".85"><polygon points="10,58 110,58 97,34 23,34"/><line x1="60" y1="34" x2="60" y2="58"/><ellipse cx="60" cy="45" rx="9" ry="4"/></g></svg>`;
+}
+
 function buildSetup() {
   const st = $('stadiums');
   st.innerHTML = '';
   STADIUMS.forEach((s, i) => {
     const b = document.createElement('button');
     b.className = 'stad' + (i === setup.stadium ? ' on' : '');
-    b.innerHTML = `<div class="th ${s.theme === 'stadium' ? '' : s.theme}"></div><b>${s.name}</b><span>${s.city}</span>`;
+    b.innerHTML = `<div class="th">${stadiumArt(s)}</div><b>${s.name}</b><span>${s.city}</span>`;
     b.addEventListener('click', () => { setup.stadium = i; buildSetup(); });
     st.appendChild(b);
   });
@@ -247,41 +268,43 @@ function setTurn(team, presses) {
   selectedId = null; aim = null;
   setCurve(0);
   resetPlunger();
-  M.cpu = team === M.cpuTeam ? { stage: 'wait', t: thinkTime(), list: null, i: 0, best: null, bestScore: -1e12, scores: [] } : null;
+  M.cpu = team === M.cpuTeam ? { stage: 'wait', t: 0, started: false, choice: undefined } : null;
 }
 function isCpuTurn() { return !!(M && M.cpu); }
-function thinkTime() { const [a, b] = LEVELS[M.level].think; return a + Math.random() * (b - a); }
-
 // ---------- the computer's turn ----------
-// It waits a moment, tries its presses a few at a time (so the screen never freezes),
-// shows its choice with the aim line, then presses.
-function cpuUpdate(dt) {
-  const c = M.cpu, lv = LEVELS[M.level];
-  if (c.stage === 'wait') {
-    c.t -= dt;
-    if (c.t <= 0.6 && !c.list) { c.list = candidates(M.engine, M.turn.team, M.level, MAX_SPEED); c.stage = 'think'; }
-    return;
+// Its thinking runs in a background worker so the screen never freezes.
+// It waits at least a moment, shows its aim line, then presses.
+let aiWorker = null, aiJob = 0;
+try {
+  aiWorker = new Worker(new URL('./ai-worker.js', import.meta.url), { type: 'module' });
+  aiWorker.onmessage = ev => {
+    if (!M || !M.cpu || ev.data.job !== M.cpu.job) return;
+    M.cpu.choice = ev.data.choice;
+  };
+  aiWorker.onerror = () => { aiWorker = null; };
+} catch (e) { aiWorker = null; }
+
+function startCpuThinking() {
+  const c = M.cpu;
+  c.job = ++aiJob;
+  const msg = { bodies: M.engine.bodies, ball: M.engine.ball, fricMul: M.engine.fricMul, team: M.turn.team, level: M.level, maxSpeed: MAX_SPEED, onlyId: M.turn.onlyId ?? null, job: c.job };
+  if (aiWorker) {
+    try { aiWorker.postMessage(JSON.parse(JSON.stringify(msg))); return; } catch (e) { aiWorker = null; }
   }
-  if (c.stage === 'think') {
-    const t0 = performance.now();
-    while (c.i < c.list.length && performance.now() - t0 < 9) {
-      const cand = c.list[c.i++];
-      const sc = evaluate(M.engine, M.turn.team, cand, MAX_SPEED);
-      c.scores.push([sc, cand]);
-    }
-    c.t -= dt;
-    if (c.i >= c.list.length && c.t <= 0) {
-      c.scores.sort((a, b) => b[0] - a[0]);
-      let pick = c.scores[0];
-      if (lv.mistake && Math.random() < lv.mistake) pick = c.scores[Math.floor(Math.random() * Math.max(1, Math.ceil(c.scores.length * 0.3)))];
-      if (!pick) { c.stage = 'done'; return; }
-      const cand = { ...pick[1] };
-      // human-like error in the aim
-      const ang = Math.atan2(cand.dz, cand.dx) + (Math.random() - 0.5) * 2 * lv.noise;
-      c.choice = { id: cand.id, dx: Math.cos(ang), dz: Math.sin(ang), power: Math.min(1, Math.max(0.05, cand.power + (Math.random() - 0.5) * lv.noise)), curve: cand.curve };
+  // no worker available: think on the main thread (a short pause)
+  setTimeout(() => { if (M && M.cpu && M.cpu.job === msg.job) M.cpu.choice = search(M.engine, msg.team, msg.level, MAX_SPEED, msg.onlyId); }, 30);
+}
+
+function cpuUpdate(dt) {
+  const c = M.cpu;
+  if (c.stage === 'wait') {
+    c.t += dt;
+    if (!c.started) { c.started = true; startCpuThinking(); }
+    if (c.choice !== undefined && c.t >= LEVELS[M.level].think) {
+      if (!c.choice) { M.cpu = null; M.turn.timer = 0; return; }
       selectedId = c.choice.id; aim = { x: c.choice.dx, z: c.choice.dz };
       setCurve(c.choice.curve);
-      c.stage = 'show'; c.t = 0.7;
+      c.stage = 'show'; c.t = 0.75;
     }
     return;
   }
@@ -300,9 +323,10 @@ function cpuUpdate(dt) {
 // ---------- input on the pitch ----------
 let pointerMode = null;
 canvas.addEventListener('pointerdown', e => {
+  if (M && !M.paused && M.phase === 'setpiece' && M.sp) { spTap(e.clientX, e.clientY); return; }
   if (!M || M.paused || M.phase !== 'aim' || isCpuTurn()) return;
   canvas.setPointerCapture(e.pointerId);
-  const own = M.engine.counters().filter(b => b.team === M.turn.team);
+  const own = M.engine.counters().filter(b => b.team === M.turn.team && (M.turn.onlyId == null || b.id === M.turn.onlyId));
   let best = null, bd = 1e9;
   for (const b of own) {
     const s = renderer.screenOf(b);
@@ -399,9 +423,9 @@ const curveTrack = $('curveTrack');
 let curveDrag = false;
 function setCurve(v) {
   curve = Math.abs(v) < 0.08 ? 0 : Math.max(-1, Math.min(1, v));
-  const r = curveTrack.clientWidth / 2 - 14;
+  const r = curveTrack.clientWidth / 2 - 11;
   $('curveBall').style.transform = `translateX(${curve * Math.max(0, r)}px)`;
-  $('curveVal').textContent = curve === 0 ? 'Straight' : `Bends ${curve < 0 ? 'left' : 'right'} ${Math.round(Math.abs(curve) * 100)}%`;
+  $('curveVal').textContent = curve === 0 ? 'Straight' : `${curve < 0 ? 'Left' : 'Right'} ${Math.round(Math.abs(curve) * 100)}%`;
   curveTrack.setAttribute('aria-valuenow', String(Math.round(curve * 100)));
 }
 function curveEnabled() { return M && !M.paused && M.phase === 'aim' && selectedId != null && !isCpuTurn(); }
@@ -478,6 +502,118 @@ function processEvents() {
   const towards = att === 0 ? ball.vx > 150 : ball.vx < -150;
   if (towards && E.inBox(1 - att, ball.x, ball.z)) shot.enteredBox = true;
 }
+
+// ---------- corner kicks ----------
+// A winger comes to take it. The attacking team sends 3 counters into the box, the defending
+// team puts 4 in its 18-yard box (not the 6-yard box). Only the taker may press, with curve if he likes.
+const SP_ATTACK = [[118, -45], [130, 52], [96, -128]];   // [metres in from the goal line, across from the middle]
+const SP_DEFEND = [[82, -62], [82, 62], [100, 4], [150, -8]];
+function startCorner(att, def, cx, cz) {
+  const E = M.engine;
+  const x0 = def === 0 ? 0 : L, sgn = def === 0 ? 1 : -1;
+  const side = cz < W / 2 ? -1 : 1;   // which side of the goal the corner is on
+  const outfield = E.counters().filter(b => b.team === att && b.pos !== 'GK');
+  const wingers = outfield.filter(b => b.num === 7 || b.num === 11);
+  const pool = wingers.length ? wingers : outfield;
+  const taker = pool.slice().sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz))[0];
+  // the taker stands behind the ball, facing the penalty spot
+  const tx = x0 + sgn * SPOT_D, tz = W / 2;
+  const d = Math.hypot(tx - cx, tz - cz) || 1;
+  taker.x = cx - (tx - cx) / d * (taker.r + BALL_R + 1);
+  taker.z = cz - (tz - cz) / d * (taker.r + BALL_R + 1);
+  taker.vx = taker.vz = 0;
+  M.sp = { att, def, takerId: taker.id, x0, sgn, side, stage: 'attack', picks: [], need: 3, timer: 30, cx, cz };
+  M.phase = 'setpiece';
+  selectedId = null;
+  spNextStage();
+}
+function spNextStage() {
+  const sp = M.sp;
+  const team = sp.stage === 'attack' ? sp.att : sp.def;
+  sp.picks = []; sp.timer = 30;
+  sp.need = sp.stage === 'attack' ? 3 : 4;
+  if (team === M.cpuTeam) {
+    sp.picks = cpuCornerPicks(M.engine, team, sp.stage === 'attack', sp.need, sp.takerId, sp.x0);
+    spConfirm();
+    return;
+  }
+  $('spPanel').classList.remove('hidden');
+  spText();
+}
+function spText() {
+  const sp = M.sp;
+  const team = sp.stage === 'attack' ? sp.att : sp.def;
+  const taker = M.engine.byId(sp.takerId);
+  $('spTitle').textContent = sp.stage === 'attack' ? 'CORNER KICK' : 'DEFEND THE CORNER';
+  $('spText').textContent = sp.stage === 'attack'
+    ? `${M.teams[team].name}: ${label(taker)} takes it. Tap ${sp.need} counters to send into the box (${sp.picks.length} of ${sp.need}).`
+    : `${M.teams[team].name}: tap ${sp.need} counters to defend in your 18-yard box (${sp.picks.length} of ${sp.need}).`;
+  $('spDone').disabled = sp.picks.length !== sp.need;
+}
+function spTap(x, y) {
+  const sp = M.sp;
+  const team = sp.stage === 'attack' ? sp.att : sp.def;
+  let best = null, bd = 1e9;
+  for (const b of M.engine.counters()) {
+    if (b.team !== team || b.pos === 'GK' || b.id === sp.takerId) continue;
+    const p = renderer.screenOf(b);
+    const dd = Math.hypot(p[0] - x, p[1] - y);
+    if (dd < bd) { bd = dd; best = b; }
+  }
+  if (!best || bd > Math.max(26, renderer.k * 30)) return;
+  const i = sp.picks.indexOf(best.id);
+  if (i >= 0) sp.picks.splice(i, 1);
+  else if (sp.picks.length < sp.need) sp.picks.push(best.id);
+  sfx.tick();
+  spText();
+}
+function spAutoPick() {
+  const sp = M.sp;
+  const team = sp.stage === 'attack' ? sp.att : sp.def;
+  sp.picks = cpuCornerPicks(M.engine, team, sp.stage === 'attack', sp.need, sp.takerId, sp.x0);
+  spText();
+}
+function spConfirm() {
+  const sp = M.sp, E = M.engine;
+  const spots = sp.stage === 'attack' ? SP_ATTACK : SP_DEFEND;
+  sp.picks.forEach((id, i) => {
+    const b = E.byId(id);
+    b.x = sp.x0 + sp.sgn * spots[i][0];
+    b.z = W / 2 + spots[i][1] * -sp.side;
+    b.vx = b.vz = 0;
+  });
+  // move anyone else out of the way of the counters just placed
+  const placed = sp.picks.map(id => E.byId(id)).concat([E.byId(sp.takerId)]);
+  for (let pass = 0; pass < 6; pass++) {
+    for (const b of E.counters()) {
+      if (placed.includes(b) && sp.stage === 'attack') continue;
+      if (sp.picks.includes(b.id) || b.id === sp.takerId) continue;
+      for (const o of E.all()) {
+        if (o === b) continue;
+        const dd = Math.hypot(b.x - o.x, b.z - o.z), min = b.r + o.r + 2;
+        if (dd < min) {
+          const k = min / (dd || 1);
+          b.x = Math.min(L - b.r, Math.max(b.r, o.x + (b.x - o.x) * k + (dd ? 0 : min)));
+          b.z = Math.min(W - b.r, Math.max(b.r, o.z + (b.z - o.z) * k));
+        }
+      }
+    }
+  }
+  if (sp.stage === 'attack') { sp.stage = 'defend'; spNextStage(); return; }
+  // both teams are set: the taker plays
+  $('spPanel').classList.add('hidden');
+  const taker = E.byId(sp.takerId);
+  M.sp = null;
+  queueCall('CORNER KICK', `Only ${label(taker)} can press. Use the curve to bend it in!`, 'blue');
+  runCalls(() => {
+    setTurn(sp.att, 1);
+    M.turn.onlyId = taker.id;
+    if (M.cpu) M.cpu.onlyId = taker.id;
+    else { selectedId = taker.id; aim = norm2(sp.x0 + sp.sgn * SPOT_D - taker.x, W / 2 - taker.z); }
+  });
+}
+$('spAuto').addEventListener('click', () => { if (M && M.sp) spAutoPick(); });
+$('spDone').addEventListener('click', () => { if (M && M.sp && M.sp.picks.length === M.sp.need) { $('spPanel').classList.add('hidden'); spConfirm(); } });
 
 // ---------- free kick with a wall ----------
 // The ball goes where the foul happened. Three counters of the team that fouled form a wall between the ball and their goal.
@@ -652,7 +788,7 @@ function resolveShot() {
       const cz = E.ball.z < W / 2 ? BALL_R + 2 : W - BALL_R - 2;
       E.placeBall(cx, cz);
       queueCall('CORNER', `${label(last)} put it behind their own goal line. Corner to ${M.teams[attacking].name}.`, 'blue');
-      next = () => setTurn(attacking, twoPresses && attacking === opp ? 2 : 1);
+      next = () => startCorner(attacking, defending, cx, cz);
     } else {
       E.placeBall(defending === 0 ? SIX_D : L - SIX_D, W / 2);
       queueCall('GOAL KICK', `Ball over the goal line. ${M.teams[defending].name} restart from their 6-yard box.`, 'blue');
@@ -1124,6 +1260,8 @@ function update(dt) {
     if (M.cpu) { cpuUpdate(dt); return; }
     M.turn.timer -= dt;
     if (M.turn.timer <= 0) { selectedId = null; M.phase = 'call'; timeout(); }
+  } else if (ph === 'setpiece') {
+    if (M.sp) { M.sp.timer -= dt; if (M.sp.timer <= 0) { spAutoPick(); $('spPanel').classList.add('hidden'); spConfirm(); } }
   } else if (ph === 'moving') {
     acc += dt;
     let n = 0;
@@ -1178,6 +1316,7 @@ function frame(now) {
         bodies: M.engine.bodies, ball: M.engine.ball, time: now / 1000,
         selectedId: M.phase === 'aim' ? selectedId : null,
         aim: settings.aim && M.phase === 'aim' && selectedId != null ? aim : null,
+        picks: M.sp ? M.sp.picks.map(id => ({ id, color: M.sp.stage === 'attack' ? '#F2B632' : '#6FC3FF' })).concat([{ id: M.sp.takerId, color: '#FFFFFF' }]) : null,
         curve: M.phase === 'aim' && selectedId != null && aim ? { dir: aim, amount: curve, rate: CURVE_RATE } : null
       });
     }
