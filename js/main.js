@@ -6,7 +6,7 @@ import { sfx, setVolume, setCrowd, unlock } from './audio.js';
 import { pickNames } from './names.js';
 import { openRoom, makeCode, cleanCode } from './net.js';
 import { AVATARS, avatarById, avatarSVG } from './avatars.js';
-import { initAccounts, accountsReady, onAccountChange, me as _me, signUp, signIn, signOut, setAvatar, saveMatch, myRecord, headToHead, recentMatches } from './account.js';
+import { initAccounts, accountsReady, onAccountChange, me as _me, signUp, signIn, signOut, setAvatar, saveMatch, myRecord, headToHead, recentMatches, saveCpuMatch, cpuRecord, recentCpuMatches } from './account.js';
 import * as ACC from './account.js';
 import { LEVELS, search, cpuPenaltyKick, cpuPenaltyDive, cpuCornerPicks } from './ai.js';
 
@@ -157,17 +157,17 @@ function buildSetup() {
   });
   const tp = $('timedPills'), fp = $('firstPills');
   tp.innerHTML = ''; fp.innerHTML = '';
-  [2, 5, 10].forEach(m => {
+  [3, 5, 10].forEach(m => {
     const b = document.createElement('button');
     b.className = 'pill' + (setup.kind === 'timed' && setup.minutes === m ? ' on' : '');
-    b.textContent = m + ' min';
+    b.innerHTML = `${m} min<br><span class="tiny muted">each half</span>`;
     b.addEventListener('click', () => { setup.kind = 'timed'; setup.minutes = m; buildSetup(); });
     tp.appendChild(b);
   });
   [3, 5, 10].forEach(g => {
     const b = document.createElement('button');
     b.className = 'pill' + (setup.kind === 'first' && setup.goals === g ? ' on' : '');
-    b.innerHTML = `${g} goals<br><span class="tiny muted">${g} min</span>`;
+    b.innerHTML = `${g} goals<br><span class="tiny muted">${g} min halves</span>`;
     b.addEventListener('click', () => { setup.kind = 'first'; setup.goals = g; setup.minutes = g; buildSetup(); });
     fp.appendChild(b);
   });
@@ -239,7 +239,7 @@ function buildPrematch() {
   $('pmStadium').textContent = st.theme === 'stadium' ? `${st.name}, ${st.city}` : st.name;
   const h2h = NET && NET.role === 'host' && NET.h2h ? ` · Head to head: you ${NET.h2h.w}, draws ${NET.h2h.d}, ${setup.teams[1].name} ${NET.h2h.l}` : '';
   $('pmInfo').textContent = (setup.mode === 'shootout' ? 'Penalty shootout · five kicks each' :
-    setup.kind === 'timed' ? `${setup.minutes} min · two halves of ${fmtTime(setup.minutes * 30)}` : `First to ${setup.goals} goals · ${setup.minutes} min limit`) + h2h;
+    setup.kind === 'timed' ? `Two halves of ${setup.minutes} min` : `First to ${setup.goals} goals · halves of ${setup.minutes} min`) + h2h;
   ['A', 'B'].forEach((k, i) => {
     const el = $('pm' + k);
     const t = setup.teams[i];
@@ -285,7 +285,7 @@ function startMatch(preset) {
   engine.buildTeams(teams);
   engine.fricMul = setup.weather === 'rain' ? 1.35 : 1;
   engine.resetFormation(teams);
-  const halfLen = setup.minutes * 30;
+  const halfLen = setup.minutes * 60;   // the chosen minutes are for EACH half
   M = {
     engine, teams, mode: setup.mode, kind: setup.kind, target: setup.kind === 'first' ? setup.goals : null,
     score: [0, 0], half: 1, halfLen, clock: halfLen, kickoffFirst: coinTeam,
@@ -1143,10 +1143,20 @@ function objectivesHTML() {
     const total = M.engine.bodies.filter(b => b.team === t).reduce((a, b) => a + M.players[b.id].xp, 0);
     h += `<h4>${escapeHtml(M.teams[t].name).toUpperCase()} OBJECTIVES · ${total} XP IN ALL</h4>` + (rows.join('') || '<div><span class="muted">None this match</span></div>');
   }
-  return h + '<span class="tiny muted">XP is counted per counter. It will save to your squad once accounts are added.</span></div>';
+  return h + '<span class="tiny muted">XP is counted per counter. Saving XP to your squad is coming later.</span></div>';
 }
 
 function showResults() {
+  $('ftSaved').textContent = !NET && M.cpuTeam != null && !ACC.me && accountsReady() ? 'Log in to save your results.' : '';
+  // a match against the computer: save the result to the player's account
+  if (!NET && M.cpuTeam != null && !M.saved && ACC.me) {
+    M.saved = true;
+    const human = 1 - M.cpuTeam;
+    saveCpuMatch({ level: M.level, mode: M.mode === 'shootout' ? 'shootout' : 'match', myGoals: M.score[human], cpuGoals: M.score[M.cpuTeam],
+      myPens: M.so ? M.so.made[human] : null, cpuPens: M.so ? M.so.made[M.cpuTeam] : null })
+      .then(() => { refreshMe(); $('ftSaved').textContent = 'Result saved to your profile.'; })
+      .catch(() => { $('ftSaved').textContent = 'Could not save this result (check your internet).'; });
+  }
   if (NET && NET.role === 'host' && !M.saved && NET.guestUid && ACC.me) {
     M.saved = true;
     saveMatch({ guestId: NET.guestUid, hostGoals: M.score[0], guestGoals: M.score[1], pensHost: M.so ? M.so.made[0] : null, pensGuest: M.so ? M.so.made[1] : null })
@@ -1934,8 +1944,9 @@ async function refreshMe() {
     $('meAv').innerHTML = avatarSVG(u.avatar, 'chip');
     $('meName').textContent = u.game_name;
     $('meRec').textContent = '';
-    const r = await myRecord().catch(() => null);
-    if (r && ACC.me === u) $('meRec').textContent = `W ${r.w} · D ${r.d} · L ${r.l}`;
+    const [r, c] = await Promise.all([myRecord().catch(() => null), cpuRecord().catch(() => null)]);
+    const t = { w: (r?.w || 0) + (c?.w || 0), d: (r?.d || 0) + (c?.d || 0), l: (r?.l || 0) + (c?.l || 0) };
+    if ((r || c) && ACC.me === u) $('meRec').textContent = `W ${t.w} · D ${t.d} · L ${t.l}`;
     $('onName').value = u.game_name;
   }
   onlineGate();
@@ -1949,19 +1960,26 @@ async function openProfile() {
   avatarGrid($('pfAvGrid'), u.avatar, async id => { $('pfAvNote').textContent = avatarById(id).name + ': ' + avatarById(id).note; await setAvatar(id); $('pfAv').innerHTML = avatarSVG(id, 'pf'); });
   $('pfAvNote').textContent = avatarById(u.avatar).name + ': ' + avatarById(u.avatar).note;
   showScreen('profile');
-  const r = await myRecord().catch(() => null);
-  if (r) { $('pfW').textContent = r.w; $('pfD').textContent = r.d; $('pfL').textContent = r.l; }
-  const list = await recentMatches().catch(() => []);
-  if (list.length) {
-    $('pfRecent').innerHTML = list.map(m => {
+  const [r, c] = await Promise.all([myRecord().catch(() => null), cpuRecord().catch(() => null)]);
+  const set = (p, x) => { $(p + 'W').textContent = x ? x.w : 0; $(p + 'D').textContent = x ? x.d : 0; $(p + 'L').textContent = x ? x.l : 0; };
+  set('pf', r); set('pc', c);
+  const [online, vsCpu] = await Promise.all([recentMatches().catch(() => []), recentCpuMatches().catch(() => [])]);
+  const rows = [
+    ...online.map(m => {
       const amHost = m.host_id === u.id;
       const opp = (amHost ? m.guest : m.host) || { game_name: 'Player' };
       const mine = amHost ? m.host_goals : m.guest_goals, theirs = amHost ? m.guest_goals : m.host_goals;
       const res = !m.winner ? 'd' : m.winner === u.id ? 'w' : 'l';
       const pens = m.pens_host != null ? ` (pens ${amHost ? m.pens_host : m.pens_guest}:${amHost ? m.pens_guest : m.pens_host})` : '';
-      return `<div class="rm"><span class="res ${res}">${res.toUpperCase()}</span><span>${mine} : ${theirs}${pens} vs <b>${escapeHtml(opp.game_name)}</b></span></div>`;
-    }).join('');
-  }
+      return { at: m.played_at, html: `<div class="rm"><span class="res ${res}">${res.toUpperCase()}</span><span>${mine} : ${theirs}${pens} vs <b>${escapeHtml(opp.game_name)}</b></span></div>` };
+    }),
+    ...vsCpu.map(m => {
+      const lv = { beginner: 'Beginner', amateur: 'Amateur', professional: 'Professional' }[m.level] || '';
+      const score = m.mode === 'shootout' ? `Shootout ${m.my_pens}:${m.cpu_pens}` : `${m.my_goals} : ${m.cpu_goals}${m.my_pens != null ? ` (pens ${m.my_pens}:${m.cpu_pens})` : ''}`;
+      return { at: m.played_at, html: `<div class="rm"><span class="res ${m.result}">${m.result.toUpperCase()}</span><span>${score} vs <b>Computer</b> <span class="muted">(${lv})</span></span></div>` };
+    })
+  ].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 6);
+  if (rows.length) $('pfRecent').innerHTML = rows.map(x => x.html).join('');
   fitScreen($('profile'));
 }
 

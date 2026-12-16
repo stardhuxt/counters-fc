@@ -85,6 +85,29 @@ export async function saveMatch({ guestId, hostGoals, guestGoals, pensHost, pens
   await sb.from('game_matches').insert({ host_id: me.id, guest_id: guestId, host_goals: hostGoals, guest_goals: guestGoals, pens_host: pensHost, pens_guest: pensGuest, winner });
 }
 
+// matches against the computer (saved for the logged-in player only)
+export async function saveCpuMatch({ level, mode, myGoals, cpuGoals, myPens, cpuPens }) {
+  if (!me) return;
+  let result = 'd';
+  if (myGoals !== cpuGoals) result = myGoals > cpuGoals ? 'w' : 'l';
+  else if (myPens != null && myPens !== cpuPens) result = myPens > cpuPens ? 'w' : 'l';
+  const { error } = await sb.from('game_cpu_matches').insert({ player_id: me.id, level, mode, my_goals: myGoals, cpu_goals: cpuGoals, my_pens: myPens, cpu_pens: cpuPens, result });
+  if (error) throw error;
+}
+export async function cpuRecord() {
+  if (!me) return null;
+  const { data } = await sb.from('game_cpu_matches').select('result').eq('player_id', me.id).limit(5000);
+  const r = { w: 0, d: 0, l: 0 };
+  for (const m of data || []) r[m.result]++;
+  return r;
+}
+export async function recentCpuMatches() {
+  if (!me) return [];
+  const { data } = await sb.from('game_cpu_matches').select('level, mode, my_goals, cpu_goals, my_pens, cpu_pens, result, played_at')
+    .eq('player_id', me.id).order('played_at', { ascending: false }).limit(6);
+  return data || [];
+}
+
 function tally(rows, myId) {
   const r = { w: 0, d: 0, l: 0 };
   for (const m of rows) { if (!m.winner) r.d++; else if (m.winner === myId) r.w++; else r.l++; }
