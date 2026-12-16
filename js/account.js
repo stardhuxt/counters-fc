@@ -44,9 +44,18 @@ export async function signUp({ email, password, gameName, avatar }) {
   if (bad) throw new Error(bad);
   if (password.length < 8) throw new Error('Use a password of at least 8 characters.');
   if (await nameTaken(gameName)) throw new Error('That game name is taken. Try another.');
-  const { data, error } = await sb.auth.signUp({ email, password, options: { data: { app: 'counters', game_name: gameName, avatar }, emailRedirectTo: location.origin } });
-  if (error) throw new Error(friendly(error.message));
-  return { needsConfirm: !data.session };
+  // a small server function creates the account already confirmed and logs the player straight in
+  const r = await fetch(ACCOUNT_CONFIG.url + '/functions/v1/signup-player', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', apikey: ACCOUNT_CONFIG.key, Authorization: 'Bearer ' + ACCOUNT_CONFIG.key },
+    body: JSON.stringify({ email, password, name: gameName, avatar })
+  }).catch(() => null);
+  if (!r) throw new Error('Could not reach the game server. Check your internet.');
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Could not create the account. Please try again.');
+  if (!j.access_token) return { needsLogin: true };
+  const { error } = await sb.auth.setSession({ access_token: j.access_token, refresh_token: j.refresh_token });
+  if (error) return { needsLogin: true };
+  return { needsLogin: false };
 }
 
 export async function signIn(who, password) {

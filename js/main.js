@@ -2135,10 +2135,18 @@ $('signupForm').addEventListener('submit', async e => {
   try {
     const r = await signUp({ email: $('suEmail').value.trim(), password: $('suPass').value, gameName: $('suName').value.trim(), avatar: signupAvatar });
     $('suPass').value = '';
-    if (r.needsConfirm) accMsg('Account created! We sent you an email. Tap the link in it, then log in here.', 'ok');
+    if (r.needsLogin) { accMsg('Account created! Please log in.', 'ok'); setTab(false); }
     else { accMsg(''); showScreen('home'); }
   } catch (err) { accMsg(err.message, 'bad'); }
 });
+// show or hide the password while typing
+document.querySelectorAll('[data-eye]').forEach(btn => btn.addEventListener('click', () => {
+  const inp = $(btn.dataset.eye);
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  btn.classList.toggle('on', show);
+  btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+}));
 $('accSkip').addEventListener('click', () => { try { localStorage.setItem('cfc-guest', '1'); } catch (e) { /* storage unavailable */ } showScreen('home'); });
 $('loginChip').addEventListener('click', () => { setTab(false); showScreen('account'); });
 $('meChip').addEventListener('click', openProfile);

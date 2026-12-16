@@ -120,7 +120,7 @@
         <label class="tiny muted" for="liWho">Email or game name</label>
         <input id="liWho" name="username" autocomplete="username" required>
         <label class="tiny muted" for="liPass">Password</label>
-        <input id="liPass" name="password" type="password" autocomplete="current-password" required>
+        <div class="pwrap"><input id="liPass" name="password" type="password" autocomplete="current-password" required><button class="eye" type="button" aria-label="Show password" data-eye="liPass"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/></svg></button></div>
         <button class="bigbtn small" type="submit">LOG IN</button>
       </form>
       <form id="signupForm" class="accform hidden" autocomplete="on">
@@ -129,7 +129,7 @@
             <label class="tiny muted" for="suEmail">Email</label>
             <input id="suEmail" type="email" name="email" autocomplete="email" required>
             <label class="tiny muted" for="suPass">Password (8 or more characters)</label>
-            <input id="suPass" type="password" name="new-password" autocomplete="new-password" minlength="8" required>
+            <div class="pwrap"><input id="suPass" type="password" name="new-password" autocomplete="new-password" minlength="8" required><button class="eye" type="button" aria-label="Show password" data-eye="suPass"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/></svg></button></div>
             <label class="tiny muted" for="suName">Game name (others see this)</label>
             <input id="suName" maxlength="16" autocomplete="nickname" required>
           </div>
