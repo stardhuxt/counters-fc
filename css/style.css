@@ -447,3 +447,6 @@ select option{background:#141B52}
 .ihbox h3{margin:0;font-family:'Lilita One',sans-serif;font-weight:400;font-size:22px}
 .ihbox p{margin:0;color:var(--muted);font-size:14px;line-height:1.5}
 .ihbox p b{color:var(--text)}
+
+/* no instruction lines during play */
+#chipHint{display:none !important}

@@ -313,17 +313,17 @@ function guestLobby(v) {
 // the kick-off button: the guest says READY; the host can only kick off once the guest is ready
 function updateOnlineButtons() {
   const kb = $('kickoffBtn'), cs = $('prematch').querySelector('[data-go="setup"]');
-  if (!NET) { kb.textContent = 'KICK OFF'; kb.disabled = false; if (cs) cs.classList.remove('hidden'); $('pmHint').textContent = 'Tap a counter, aim, pull the spring, let go.'; return; }
+  if (!NET) { kb.textContent = 'KICK OFF'; kb.disabled = false; if (cs) cs.classList.remove('hidden'); $('pmHint').textContent = ''; return; }
   if (NET.role === 'guest') {
     if (cs) cs.classList.add('hidden');
     kb.disabled = false;
     kb.textContent = NET.ready ? 'NOT READY' : 'READY';
-    $('pmHint').textContent = NET.ready ? `Waiting for ${setup.teams[0].name} to kick off...` : NET.lobbyStage === 'setup' ? `${setup.teams[0].name} is choosing the stadium and time. Pick your formation, then tap READY.` : 'Pick your formation, then tap READY.';
+    $('pmHint').textContent = NET.ready ? `Waiting for ${setup.teams[0].name}...` : '';
   } else {
     if (cs) cs.classList.remove('hidden');
     kb.disabled = !NET.guestReady;
     kb.textContent = NET.guestReady ? 'KICK OFF' : 'WAITING...';
-    $('pmHint').textContent = NET.guestReady ? `${setup.teams[1].name} is ready!` : `Waiting for ${setup.teams[1].name} to pick a formation and tap READY.`;
+    $('pmHint').textContent = NET.guestReady ? `${setup.teams[1].name} is ready` : `Waiting for ${setup.teams[1].name}...`;
   }
 }
 function escapeHtml(s) { return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
@@ -544,10 +544,24 @@ let pull = null;
 // Higher sensitivity reaches full power with a shorter pull.
 function fullAt() { return 1 - (settings.sens - 1) * 0.05; }
 function pullCurve() { return Math.max(0.85, 1.2 - (settings.sens - 1) * 0.04); }
+// the lever shows only when this phone has something to pull (one rule, checked every frame, so it can never get stuck hidden)
+function leverForPenalty(p) {
+  if (!p) return false;
+  if (p.stage === 'kick-pull') return penMine(p);
+  if (p.stage === 'kick-side') return penMine(p);
+  if (p.stage === 'both') return penRole(p) === 'kick' && !p.kickSent;
+  return false;
+}
+function syncLever() {
+  if (!M) return;
+  const show = M.phase === 'penalty' ? leverForPenalty(M.pen) : !M.pen;
+  $('plunger').classList.toggle('hidden', !show);
+  $('plunger').classList.toggle('disabled', !plungerEnabled());
+}
 function plungerEnabled() {
   if (!M || M.paused) return false;
   if (M.phase === 'aim') return selectedId != null && !isCpuTurn() && !notMyTurn();
-  if (M.phase === 'penalty') return M.pen && M.pen.stage === 'kick-pull' && penMine(M.pen);
+  if (M.phase === 'penalty') return !!M.pen && (M.pen.stage === 'kick-pull' && penMine(M.pen) || leverForPenalty(M.pen) && M.pen.kickSide != null);
   return false;
 }
 function setKnob(frac) {
@@ -1523,6 +1537,8 @@ function startPenalty(kickTeam, context, then) {
   $('hud').classList.add('penmode');
   setHudForPenalty(true);
   $('penUI').classList.remove('hidden');
+  // online: both players choose at the same time on their own phones
+  if (NET) M.pen.stage = 'both';
   if (M.cpuTeam === kickTeam) {
     // the computer kicks: it chooses in secret, then you pick your dive
     const k = cpuPenaltyKick(M.level);
@@ -1543,6 +1559,21 @@ function updatePenaltyUI() {
   $('penTitle').textContent = p.context === 'shootout' ? `SHOOTOUT · KICK ${M.so.kicks[p.kickTeam].length + 1}` : 'PENALTY';
   $('penScore').textContent = p.context === 'shootout' ? `${M.teams[0].short} ${M.so.made[0]} : ${M.so.made[1]} ${M.teams[1].short}` : `${M.teams[0].short} ${M.score[0]} : ${M.score[1]} ${M.teams[1].short}`;
   const btns = $('penSides').querySelectorAll('button');
+  if (p.stage === 'both') {
+    const kick = penRole(p) === 'kick';
+    const mine = kick ? p.kickSide : p.keeperSide;
+    const labels = kick ? ['Left', 'Middle', 'Right'] : ['Dive left', 'Stay middle', 'Dive right'];
+    btns.forEach((b, i) => { b.textContent = labels[i]; b.classList.toggle('on', mine === i); });
+    const choosing = !(kick && p.kickSent);
+    $('penSides').classList.toggle('hidden', !choosing);
+    $('penTimer').classList.toggle('hidden', !choosing);
+    $('penWho').textContent = kick ? `Kicker: ${label(p.kicker)} (${kickT.short})` : `${keepT.name} keeper #${p.keeperNum}`;
+    const otherReady = kick ? (p.keeperSide != null || p.keeperPicked) : p.kickSent;
+    $('penHelp').textContent = kick ? (p.kickSent ? 'Waiting for the keeper...' : '') : (mine != null ? (otherReady ? '' : 'Waiting for the kick...') : '');
+    p.zoneLabels = kick ? ['LEFT', 'MIDDLE', 'RIGHT'] : ['DIVE LEFT', 'STAY MIDDLE', 'DIVE RIGHT'];
+    p.showZone = mine;
+    return;
+  }
   const keeperStage = p.stage === 'keeper';
   const labels = keeperStage ? ['Dive left', 'Stay middle', 'Dive right'] : ['Left', 'Middle', 'Right'];
   btns.forEach((b, i) => { b.textContent = labels[i]; b.classList.toggle('on', (keeperStage ? p.keeperSide : p.kickSide) === i); });
@@ -1552,13 +1583,13 @@ function updatePenaltyUI() {
   $('plunger').classList.toggle('hidden', p.stage !== 'kick-pull' || !penMine(p));
   if (p.stage === 'autokeep') {
     $('penWho').textContent = `Kicker: ${label(p.kicker)} (${kickT.short})`;
-    $('penHelp').textContent = 'The computer shoots. Your keeper dives...';
+    $('penHelp').textContent = '';
   } else if (keeperStage) {
     $('penWho').textContent = `${keepT.name} keeper #${p.keeperNum}`;
-    $('penHelp').textContent = M.cpuTeam === p.kickTeam ? 'The computer has chosen its kick. Where will you dive?' : 'Where will you dive? The kicker has already chosen and cannot see your choice.';
+    $('penHelp').textContent = '';
   } else {
     $('penWho').textContent = `Kicker: ${label(p.kicker)} (${kickT.short})`;
-    $('penHelp').textContent = p.stage === 'kick-side' ? 'Pick a side first.' : 'Pull the spring and let go. The harder you pull, the higher it goes. Into the red and it flies over the bar.';
+    $('penHelp').textContent = '';
   }
   if (NET && !penMine(p) && p.stage !== 'anim' && p.stage !== 'result') {
     $('penHelp').textContent = `Waiting for ${M.teams[1 - myTeam()].name}...`;
@@ -1572,6 +1603,13 @@ function updatePenaltyUI() {
 $('penSides').querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => {
   if (!M || !M.pen || !penMine(M.pen)) return;
   const side = +btn.dataset.side;
+  if (NET && NET.role === 'guest' && M.pen.stage === 'both') {
+    const p = M.pen;
+    if (penRole(p) === 'kick') { if (p.kickSent) return; p.kickSide = side; } else p.keeperSide = side;
+    NET.room.send({ t: 'pen', side });
+    sfx.tick(); updatePenaltyUI();
+    return;
+  }
   if (NET && NET.role === 'guest') {
     NET.room.send({ t: 'pen', side });
     if (M.pen.stage === 'kick-side' || M.pen.stage === 'kick-pull') { M.pen.kickSide = side; M.pen.stage = 'kick-pull'; updatePenaltyUI(); }
@@ -1580,9 +1618,35 @@ $('penSides').querySelectorAll('button').forEach(btn => btn.addEventListener('cl
   }
   penChoose(side);
 }));
+// online: which part of the penalty is this phone doing?
+function penRole(p) { return p.kickTeam === myTeam() ? 'kick' : 'keep'; }
+// online: once the kick is in and the keeper has chosen, play it
+function penBothReady() {
+  const p = M.pen;
+  if (p && p.stage === 'both' && p.kickSent && p.kickSide != null && p.keeperSide != null) launchPenalty();
+}
+// host: a choice made on the friend's phone (they are kicker or keeper)
+function penFromGuest(m) {
+  const p = M.pen;
+  if (!p || p.stage !== 'both') return;
+  const role = p.kickTeam === 1 ? 'kick' : 'keep';
+  if (m.side != null) {
+    const sd = Math.max(0, Math.min(2, m.side | 0));
+    if (role === 'kick' && !p.kickSent) p.kickSide = sd;
+    if (role === 'keep') p.keeperSide = sd;
+  }
+  if (m.kick != null && role === 'kick' && p.kickSide != null && !p.kickSent) { p.power = Math.max(0, Math.min(1, +m.kick)); p.kickSent = true; sfx.press(); }
+  penBothReady();
+}
 function penChoose(side) {
   const p = M.pen;
   if (!p) return;
+  if (p.stage === 'both') {
+    // the host's own choice (kicker or keeper)
+    if (penRole(p) === 'kick') { if (!p.kickSent) p.kickSide = side; } else p.keeperSide = side;
+    sfx.tick(); updatePenaltyUI(); penBothReady();
+    return;
+  }
   if (p.stage === 'kick-side' || p.stage === 'kick-pull') { p.kickSide = side; p.stage = 'kick-pull'; sfx.tick(); }
   else if (p.stage === 'keeper') { p.keeperSide = side; sfx.tick(); launchPenalty(); return; }
   updatePenaltyUI();
@@ -1590,6 +1654,7 @@ function penChoose(side) {
 // is this penalty decision ours to make on this phone?
 function penMine(p) {
   if (!NET) return true;
+  if (p.stage === 'both') return true;   // both phones have something to choose
   if (p.stage === 'kick-side' || p.stage === 'kick-pull') return p.kickTeam === myTeam();
   if (p.stage === 'keeper') return p.keeperTeam === myTeam();
   return false;
@@ -1597,6 +1662,15 @@ function penMine(p) {
 function penaltyKick(power) {
   const p = M.pen;
   if (p.kickSide == null) return;
+  if (p.stage === 'both') {
+    if (penRole(p) !== 'kick' || p.kickSent) return;
+    sfx.press();
+    p.kickSent = true;
+    if (NET.role === 'guest') NET.room.send({ t: 'pen', kick: power });
+    else { p.power = power; penBothReady(); }
+    updatePenaltyUI();
+    return;
+  }
   if (NET && NET.role === 'guest') { NET.room.send({ t: 'pen', kick: power }); sfx.press(); p.stage = 'sent'; updatePenaltyUI(); return; }
   p.power = power;
   sfx.press();
@@ -1821,13 +1895,13 @@ function updateHud() {
   if (M.phase === 'setpiece' && M.sp) { /* set above */ }
   else if (sel) {
     setText('chipName', `${label(sel)} · ${sel.pos}`);
-    setText('chipHint', M.cpu ? 'The computer is about to press.' : M.turn && M.turn.gk ? 'Goal kick: drag the keeper or the ball anywhere in the 6-yard box, aim, then pull.' : 'Drag on the pitch to aim, then pull the spring and let go.');
+    setText('chipHint', '');
     chipCap.textContent = sel.num;
     chipCap.style.setProperty('--c', sel.pos === 'GK' ? TEAM_STYLE[sel.team].keeper : TEAM_STYLE[sel.team].main);
     chipCap.style.color = sel.pos === 'GK' ? TEAM_STYLE[sel.team].keeperText : TEAM_STYLE[sel.team].text;
   } else {
-    setText('chipName', M.cpu ? 'The computer is choosing its press...' : notMyTurn() && M.phase === 'aim' ? `${M.teams[M.turn.team].name} is playing...` : M.phase === 'aim' ? `${M.teams[M.turn.team].name}: tap one of your counters` : M.phase === 'moving' ? 'In play...' : '');
-    setText('chipHint', M.cpu ? 'Watch its aim line, then it presses.' : 'Tap a counter, aim, pull the spring, let go.');
+    setText('chipName', M.cpu ? 'Computer to play' : M.phase === 'aim' && M.turn ? `${M.teams[M.turn.team].name} to play` : '');
+    setText('chipHint', '');
     chipCap.textContent = M.turn ? M.teams[M.turn.team].short : '';
     chipCap.style.setProperty('--c', M.turn ? TEAM_STYLE[M.turn.team].main : '#1E7A4C');
     chipCap.style.color = M.turn ? TEAM_STYLE[M.turn.team].text : '#fff';
@@ -1881,7 +1955,18 @@ function update(dt) {
   } else if (ph === 'penalty') {
     const p = M.pen;
     if (!p) return;
-    if (p.stage === 'kick-side' || p.stage === 'kick-pull' || p.stage === 'keeper') {
+    if (p.stage === 'both') {
+      p.timer -= dt;
+      setText('penTime', Math.ceil(Math.max(0, p.timer)) + 's');
+      if (p.timer <= 0) {
+        // time is up: whatever was not chosen is chosen for them
+        if (p.kickSide == null) p.kickSide = Math.floor(fairRandom() * 3);
+        if (p.keeperSide == null) p.keeperSide = Math.floor(fairRandom() * 3);
+        if (!p.kickSent) { p.power = 0.45; p.kickSent = true; }
+        pull = null; resetPlunger();
+        launchPenalty();
+      }
+    } else if (p.stage === 'kick-side' || p.stage === 'kick-pull' || p.stage === 'keeper') {
       p.timer -= dt;
       setText('penTime', Math.ceil(Math.max(0, p.timer)) + 's');
       if (p.timer <= 0) {
@@ -1902,6 +1987,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - lastT) / 1000);
   lastT = now;
   update(dt);
+  syncLever();
   if (M && NET && NET.role === 'host') hostTick(now);
   if (M) {
     if (M.pen && (M.phase === 'penalty' || M.phase === 'call')) {
@@ -2038,6 +2124,8 @@ function hostMsg(m) {
     if (!Number.isFinite(len) || len < 0.9 || len > 1.1) return;
     selectedId = b.id; aim = { x: dx, z: dz }; curve = Math.max(-1, Math.min(1, +m.curve || 0));
     firePress(Math.max(0, Math.min(1, +m.power || 0)), Number.isFinite(+m.seed) ? +m.seed : null);
+  } else if (m.t === 'pen' && M.pen && M.pen.stage === 'both') {
+    penFromGuest(m);
   } else if (m.t === 'pen' && M.pen) {
     const p = M.pen;
     if (m.side != null && ((p.stage === 'kick-side' || p.stage === 'kick-pull') && p.kickTeam === 1 || p.stage === 'keeper' && p.keeperTeam === 1)) penChoose(Math.max(0, Math.min(2, m.side | 0)));
@@ -2082,7 +2170,8 @@ function hostState() {
   if (p) {
     const reveal = p.stage === 'anim' || p.stage === 'result';
     pen = { kt: p.kickTeam, ki: p.kicker.id, ke: p.keeper.id, st: p.stage === 'pass' ? 'keeper' : p.stage, ctx: p.context, tm: Math.ceil(p.timer || 0),
-      ks: reveal || p.kickTeam === 1 ? p.kickSide : null, kps: reveal ? p.keeperSide : null, pw: reveal ? p.power : 0, over: reveal ? p.over : false, saved: reveal ? p.saved : false,
+      ks: reveal || p.kickTeam === 1 ? p.kickSide : null, kps: reveal || (p.stage === 'both' && p.keeperTeam === 1) ? p.keeperSide : null, pw: reveal ? p.power : 0, over: reveal ? p.over : false, saved: reveal ? p.saved : false,
+      kr: p.kickSent ? 1 : 0, kp: p.keeperSide != null ? 1 : 0,
       so: M.so ? { made: M.so.made, n: [M.so.kicks[0].length, M.so.kicks[1].length] } : null };
   }
   return {
@@ -2192,8 +2281,14 @@ function guestApplyState(s) {
       timer: p.tm, over: p.over, saved: p.saved, zoneLabels: ['LEFT', 'MIDDLE', 'RIGHT']
     });
     const mp = M.pen;
+    if (p.st === 'both') {
+      if (mp.stage !== 'both') { mp.kickSide = null; mp.keeperSide = null; mp.kickSent = false; }
+      mp.kickSent = mp.kickSent || !!p.kr; mp.keeperPicked = !!p.kp;
+      if (mp.kickSide == null && p.ks != null && penRole(mp) === 'kick') mp.kickSide = p.ks;
+      if (mp.keeperSide == null && p.kps != null && penRole(mp) === 'keep') mp.keeperSide = p.kps;
+    }
     if (!(mp.stage === 'sent' && p.st === 'kick-pull')) mp.stage = p.st;
-    if (p.ks != null || p.st === 'anim') mp.kickSide = p.ks;
+    if (p.st !== 'both' && (p.ks != null || p.st === 'anim')) mp.kickSide = p.ks;
     if (p.st === 'anim') { mp.keeperSide = p.kps; mp.power = p.pw; if (!old || old.stage !== 'anim') mp.t = 0; }
     if (p.st === 'kick-side') { mp.kickSide = null; }
     if (p.so) M.so = { made: p.so.made, kicks: [Array(p.so.n[0]).fill(0), Array(p.so.n[1]).fill(0)] };
@@ -2472,7 +2567,7 @@ window.__cfc = {
   aimDir(x, z) { aim = norm2(x, z); },
   setCurve(v) { setCurve(v); },
   press(power) { firePress(power); },
-  penSide(s) { const p = M.pen; if (p.stage === 'keeper') { p.keeperSide = s; launchPenalty(); } else { p.kickSide = s; p.stage = 'kick-pull'; updatePenaltyUI(); } },
+  penSide(s) { const p = M.pen; if (p.stage === 'both') { document.querySelector(`#penSides button[data-side="${s}"]`).click(); return; } if (p.stage === 'keeper') { p.keeperSide = s; launchPenalty(); } else { p.kickSide = s; p.stage = 'kick-pull'; updatePenaltyUI(); } },
   penKick(power) { penaltyKick(power); },
   penalty(team) { startPenalty(team, 'match', () => afterPlay(null, null)); },
   setKnob(frac) { return setKnob(frac); },
