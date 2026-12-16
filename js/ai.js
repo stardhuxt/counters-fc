@@ -44,6 +44,19 @@ function makeCandidates(engine, team, opts) {
       .sort((a, b) => Math.abs(a.x - goalX) - Math.abs(b.x - goalX)).slice(0, 3);
     if (opts.only == null) for (const b of ahead) targets.push({ x: b.x, z: b.z });
   }
+  if (opts.kickoff) {
+    // kick-off: pass back to a team-mate in our own half
+    targets.length = 0;
+    for (const b of mine) if (b.pos !== 'GK' && (team === 0 ? b.x < ball.x - 60 : b.x > ball.x + 60)) targets.push({ x: b.x, z: b.z });
+    targets.push({ x: (ball.x + ownX) / 2, z: W * 0.3 }, { x: (ball.x + ownX) / 2, z: W * 0.7 });
+    const out = [];
+    for (const c of outfield) for (const t of targets) {
+      const bx = t.x - ball.x, bz = t.z - ball.z, bl = Math.hypot(bx, bz) || 1;
+      const hx = ball.x - (bx / bl) * (c.r + ball.r) * 0.95, hz = ball.z - (bz / bl) * (c.r + ball.r) * 0.95;
+      for (const p of [0.25, 0.35, 0.45]) out.push({ id: c.id, dx: hx - c.x, dz: hz - c.z, power: p, curve: 0, kickoff: true });
+    }
+    return out;
+  }
   const out = [];
   for (const c of outfield) {
     targets.forEach((t, ti) => {
@@ -116,7 +129,7 @@ function scoreResult(r, team, cand) {
   score += (team === 0 ? ball.x / L : 1 - ball.x / L) * 700;
   // always play towards the opponent's goal: moving the ball back towards our own goal costs extra
   const backwards = team === 0 ? r.startX - ball.x : ball.x - r.startX;
-  if (backwards > 20) score -= backwards * 1.5;
+  if (backwards > 20 && !cand.kickoff) score -= backwards * 1.5;
   const theirs = e.counters().filter(b => b.team === opp);
   const ours = e.counters().filter(b => b.team === team && b.pos !== 'GK');
   const theirNearest = Math.min(...theirs.map(b => Math.hypot(b.x - ball.x, b.z - ball.z)));
@@ -162,9 +175,9 @@ function replyThreat(e, opp, maxSpeed, nCounters) {
 }
 
 // The full search. Returns { id, dx, dz, power, curve } or null.
-export function search(engine, team, level, maxSpeed, onlyId = null) {
+export function search(engine, team, level, maxSpeed, onlyId = null, kickoff = false) {
   const lv = LEVELS[level];
-  const opts = { counters: onlyId != null ? 1 : lv.counters, powers: lv.powers, curves: lv.curves, only: onlyId };
+  const opts = { counters: onlyId != null ? 1 : lv.counters, powers: lv.powers, curves: lv.curves, only: onlyId, kickoff };
   const list = makeCandidates(engine, team, opts);
   const scored = [];
   for (const c of list) {

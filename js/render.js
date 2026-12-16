@@ -22,6 +22,16 @@ export const PALETTE = [
 ];
 export const TEAM_STYLE = [{ ...PALETTE[0] }, { ...PALETTE[1] }];
 export function setTeamColour(team, index) { TEAM_STYLE[team] = { ...PALETTE[index] }; }
+// counter designs (unlocked by player level). The keeper always keeps his plain keeper colours.
+export const TEAM_DESIGN = [{ id: 'classic' }, { id: 'classic' }];
+export function setTeamDesign(team, id, avatarSvg) {
+  const d = { id: id || 'classic' };
+  if (d.id === 'avatar') {
+    if (avatarSvg) { d.img = new Image(); d.img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(avatarSvg.replace('<svg ', '<svg width="128" height="128" ')); }
+    else d.id = 'classic';
+  }
+  TEAM_DESIGN[team] = d;
+}
 
 export class Renderer {
   constructor(canvas) {
@@ -312,18 +322,85 @@ export class Renderer {
     this.poly(top, face);
     const c = this.project([b.x, COUNTER_H, b.z]);
     const pr = Math.abs(this.project([b.x + b.r, COUNTER_H, b.z])[0] - c[0]);
+    const design = !isGK && !special ? TEAM_DESIGN[b.team] : null;
+    const styled = design && design.id !== 'classic';
+    if (styled) this.drawDesign(b, design, c, pr, n);
     // shine
     const g = ctx.createRadialGradient(c[0] - pr * 0.35, c[1] - pr * 0.25, 0, c[0], c[1], pr * 1.1);
     g.addColorStop(0, 'rgba(255,255,255,0.35)'); g.addColorStop(0.45, 'rgba(255,255,255,0)');
     this.poly(top, g);
     this.poly(inner, null, 'rgba(0,0,0,0.25)', Math.max(1, pr * 0.08));
-    ctx.fillStyle = special ? '#0D1F17' : (isGK ? st.keeperText : st.text);
-    ctx.font = `800 ${Math.max(7, pr * 0.95)}px "Archivo Black", Inter, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(String(b.num), c[0], c[1] + pr * 0.04);
+    if (styled) {
+      // number with a dark outline so it reads on any design (smaller and lower on the avatar design)
+      const av = design.id === 'avatar';
+      const fs = Math.max(7, pr * (av ? 0.62 : 0.9));
+      ctx.font = `800 ${fs}px "Archivo Black", Inter, sans-serif`;
+      ctx.lineWidth = Math.max(2, fs * 0.22); ctx.strokeStyle = 'rgba(10,12,30,0.9)'; ctx.lineJoin = 'round';
+      const y = c[1] + (av ? pr * 0.5 : pr * 0.04);
+      ctx.strokeText(String(b.num), c[0], y);
+      ctx.fillStyle = '#fff'; ctx.fillText(String(b.num), c[0], y);
+    } else {
+      ctx.fillStyle = special ? '#0D1F17' : (isGK ? st.keeperText : st.text);
+      ctx.font = `800 ${Math.max(7, pr * 0.95)}px "Archivo Black", Inter, sans-serif`;
+      ctx.fillText(String(b.num), c[0], c[1] + pr * 0.04);
+    }
     if (b.yellow) {
       ctx.fillStyle = '#F2C230';
       ctx.fillRect(c[0] + pr * 0.7, c[1] - pr * 1.5, pr * 0.45, pr * 0.62);
+    }
+  }
+
+  // the inside of the counter top (a team-colour rim stays round it so teams are easy to tell apart)
+  drawDesign(b, d, c, pr, n) {
+    const ctx = this.ctx;
+    const pts = [];
+    for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; pts.push(this.project([b.x + Math.cos(a) * b.r * 0.76, COUNTER_H, b.z + Math.sin(a) * b.r * 0.76])); }
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (const p of pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+    const w = x1 - x0, h = y1 - y0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    ctx.save();
+    ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath();
+    ctx.clip();
+    const fill = st => { ctx.fillStyle = st; ctx.fillRect(x0 - 1, y0 - 1, w + 2, h + 2); };
+    if (d.id === 'stripes') {
+      for (let k = -2; k <= 2; k += 2) { ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillRect(cx + k * w * 0.16 - w * 0.07, y0, w * 0.14, h); }
+    } else if (d.id === 'avatar') {
+      fill('#1A1A2E');
+      if (d.img && d.img.complete && d.img.naturalWidth !== 0) ctx.drawImage(d.img, x0 - w * 0.04, y0 - h * 0.04, w * 1.08, h * 1.08);
+    } else if (d.id === 'kente') {
+      fill('#F2B632');
+      for (let k = 0; k < 4; k++) {
+        const y = y0 + h * (k + 0.2) / 4;
+        ctx.fillStyle = '#1E7A4C'; ctx.fillRect(x0, y, w, h * 0.09);
+        ctx.fillStyle = '#C8302A'; ctx.fillRect(x0, y + h * 0.11, w, h * 0.05);
+      }
+      ctx.fillStyle = 'rgba(26,26,46,0.55)';
+      for (let k = 0; k < 3; k++) ctx.fillRect(x0 + w * (0.2 + k * 0.25), y0, w * 0.06, h);
+    } else if (d.id === 'gold' || d.id === 'legend') {
+      const g = ctx.createRadialGradient(cx - w * 0.15, cy - h * 0.2, 0, cx, cy, w * 0.6);
+      g.addColorStop(0, '#FFF3B0'); g.addColorStop(0.55, d.id === 'legend' ? '#FFC93C' : '#F2B632'); g.addColorStop(1, '#A9741A');
+      fill(g);
+    } else if (d.id === 'chrome') {
+      const g = ctx.createLinearGradient(x0, y0, x1, y1);
+      g.addColorStop(0, '#FFFFFF'); g.addColorStop(0.45, '#AEB6BD'); g.addColorStop(0.55, '#E8ECEF'); g.addColorStop(1, '#6E7780');
+      fill(g);
+    } else if (d.id === 'galaxy') {
+      const g = ctx.createRadialGradient(cx - w * 0.1, cy - h * 0.1, 0, cx, cy, w * 0.6);
+      g.addColorStop(0, '#6B3FD1'); g.addColorStop(1, '#120A2E');
+      fill(g);
+      ctx.fillStyle = '#fff';
+      for (let k = 0; k < 7; k++) {
+        const a = (b.id * 37 + k * 71) % 360 * Math.PI / 180, r = ((b.id * 13 + k * 29) % 10) / 10 * 0.45;
+        ctx.fillRect(cx + Math.cos(a) * w * r, cy + Math.sin(a) * h * r, Math.max(1, pr * 0.08), Math.max(1, pr * 0.08));
+      }
+    }
+    ctx.restore();
+    if (d.id === 'legend') {
+      // a soft pulsing glow round the rim
+      const t = (performance.now() / 600) % (Math.PI * 2);
+      ctx.save(); ctx.strokeStyle = `rgba(255,226,122,${0.45 + 0.35 * Math.sin(t)})`; ctx.lineWidth = Math.max(1.5, pr * 0.14);
+      ctx.beginPath(); ctx.ellipse(cx, cy, w * 0.68, h * 0.68, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
     }
   }
 

@@ -23,33 +23,42 @@ export const MOUTH_B = W / 2 + GOAL_HALF;
 export const FORMATIONS = {
   '4-3-3': [
     [0.03, 0.5, 'GK', 1],
-    [0.13, 0.15, 'DEF', 2], [0.13, 0.38, 'DEF', 5], [0.13, 0.62, 'DEF', 4], [0.13, 0.85, 'DEF', 3],
-    [0.27, 0.25, 'MID', 8], [0.27, 0.5, 'MID', 6], [0.27, 0.75, 'MID', 10],
+    [0.19, 0.15, 'DEF', 2], [0.19, 0.38, 'DEF', 5], [0.19, 0.62, 'DEF', 4], [0.19, 0.85, 'DEF', 3],
+    [0.30, 0.25, 'MID', 8], [0.30, 0.5, 'MID', 6], [0.30, 0.75, 'MID', 10],
     [0.40, 0.18, 'FWD', 7], [0.42, 0.5, 'FWD', 9], [0.40, 0.82, 'FWD', 11]
   ],
   '4-4-2': [
     [0.03, 0.5, 'GK', 1],
-    [0.13, 0.15, 'DEF', 2], [0.13, 0.38, 'DEF', 5], [0.13, 0.62, 'DEF', 4], [0.13, 0.85, 'DEF', 3],
-    [0.27, 0.12, 'MID', 7], [0.27, 0.38, 'MID', 8], [0.27, 0.62, 'MID', 6], [0.27, 0.88, 'MID', 11],
+    [0.19, 0.15, 'DEF', 2], [0.19, 0.38, 'DEF', 5], [0.19, 0.62, 'DEF', 4], [0.19, 0.85, 'DEF', 3],
+    [0.30, 0.12, 'MID', 7], [0.30, 0.38, 'MID', 8], [0.30, 0.62, 'MID', 6], [0.30, 0.88, 'MID', 11],
     [0.41, 0.36, 'FWD', 9], [0.41, 0.64, 'FWD', 10]
   ],
   '4-3-2-1': [
     [0.03, 0.5, 'GK', 1],
-    [0.13, 0.15, 'DEF', 2], [0.13, 0.38, 'DEF', 5], [0.13, 0.62, 'DEF', 4], [0.13, 0.85, 'DEF', 3],
-    [0.24, 0.25, 'MID', 8], [0.24, 0.5, 'MID', 6], [0.24, 0.75, 'MID', 7],
-    [0.34, 0.34, 'MID', 10], [0.34, 0.66, 'MID', 11],
-    [0.43, 0.5, 'FWD', 9]
+    [0.19, 0.15, 'DEF', 2], [0.19, 0.38, 'DEF', 5], [0.19, 0.62, 'DEF', 4], [0.19, 0.85, 'DEF', 3],
+    [0.28, 0.25, 'MID', 8], [0.28, 0.5, 'MID', 6], [0.28, 0.75, 'MID', 7],
+    [0.36, 0.34, 'MID', 10], [0.36, 0.66, 'MID', 11],
+    [0.44, 0.5, 'FWD', 9]
   ],
   '5-3-2': [
     [0.03, 0.5, 'GK', 1],
-    [0.12, 0.1, 'DEF', 2], [0.12, 0.3, 'DEF', 5], [0.12, 0.5, 'DEF', 4], [0.12, 0.7, 'DEF', 6], [0.12, 0.9, 'DEF', 3],
-    [0.26, 0.25, 'MID', 8], [0.26, 0.5, 'MID', 7], [0.26, 0.75, 'MID', 10],
+    [0.19, 0.1, 'DEF', 2], [0.19, 0.3, 'DEF', 5], [0.19, 0.5, 'DEF', 4], [0.19, 0.7, 'DEF', 6], [0.19, 0.9, 'DEF', 3],
+    [0.30, 0.25, 'MID', 8], [0.30, 0.5, 'MID', 7], [0.30, 0.75, 'MID', 10],
     [0.40, 0.36, 'FWD', 9], [0.40, 0.64, 'FWD', 11]
   ]
 };
 
+// How well a keeper dives at a shot: reaction delay (s), dive speed, and how far off his aim can be.
+export const KEEPER_SKILL = {
+  beginner: { react: 0.30, speed: 250, err: 42 },
+  amateur: { react: 0.22, speed: 310, err: 32 },
+  professional: { react: 0.15, speed: 370, err: 22 }
+};
+
 export class Engine {
   constructor() {
+    this.keeperSkill = [KEEPER_SKILL.amateur, KEEPER_SKILL.amateur];
+    this.dive = [null, null];
     this.bodies = [];
     this.ball = null;
     this.events = [];
@@ -85,6 +94,8 @@ export class Engine {
     e.bodies = this.bodies.map(b => ({ ...b }));
     e.ball = { ...this.ball };
     e.fricMul = this.fricMul;
+    e.keeperSkill = this.keeperSkill;
+    e.dive = this.dive.map(d => d && { ...d });
     e.sub = 2; // the computer's test runs use a lighter physics step
     return e;
   }
@@ -127,6 +138,7 @@ export class Engine {
     this.curve = curve;
     this.curveGiven = false;
     this.ball.spin = 0; this.ball.turned = 0;
+    this.dive = [null, null];   // each keeper may dive once per press
     const len = Math.hypot(dx, dz) || 1;
     body.vx = dx / len * speed;
     body.vz = dz / len * speed;
@@ -144,7 +156,50 @@ export class Engine {
     return { ids: a.map(b => b.id), data: out };
   }
 
+  // Keepers dive by themselves at a shot heading for their goal. They react after a short delay and aim
+  // at where the ball will cross the line, with some error: sometimes they save it, sometimes not.
+  keepers(dt) {
+    const ball = this.ball;
+    if (!ball) return;
+    const live = !ball.inGoal && !ball.outOfPlay;
+    for (const side of [0, 1]) {
+      const gk = this.bodies.find(b => b.team === side && b.pos === 'GK' && !b.removed);
+      if (!gk || this.pressedId === gk.id) continue;
+      const sk = this.keeperSkill[side] || KEEPER_SKILL.amateur;
+      let d = this.dive[side];
+      if (d && d.done) {
+        // stop the dive on the spot he was diving to
+        if (d.moving) {
+          const rem = Math.hypot(d.tx - gk.x, d.tz - gk.z), sp = Math.hypot(gk.vx, gk.vz);
+          if (rem < sp * dt + 2 || (gk.vx * (d.tx - gk.x) + gk.vz * (d.tz - gk.z)) <= 0 || (d.t += dt) > 0.6) { gk.vx = 0; gk.vz = 0; d.moving = false; }
+        }
+        continue;
+      }
+      if (!live) continue;
+      const gx = side === 0 ? 0 : L;
+      const vx = ball.vx, toward = side === 0 ? vx < -120 : vx > 120;
+      const dist = Math.abs(ball.x - gx);
+      if (!d) {
+        if (!toward || dist > 420 || Math.hypot(ball.vx, ball.vz) < 220) continue;
+        const t = dist / Math.abs(vx);
+        const zc = ball.z + ball.vz * t;
+        if (zc < MOUTH_A - 45 || zc > MOUTH_B + 45) continue;
+        d = this.dive[side] = { wait: sk.react, z: zc + (Math.random() - 0.5) * 2 * sk.err };
+      }
+      d.wait -= dt;
+      if (d.wait > 0) continue;
+      // dive: towards the crossing point, a little off the line
+      const tx = side === 0 ? gk.r + 6 : L - gk.r - 6;
+      const tz = Math.min(MOUTH_B + 10, Math.max(MOUTH_A - 10, d.z));
+      const ddx = tx - gk.x, ddz = tz - gk.z, len = Math.hypot(ddx, ddz);
+      if (len > 4) { gk.vx = ddx / len * sk.speed; gk.vz = ddz / len * sk.speed; }
+      d.done = true; d.moving = len > 4; d.tx = tx; d.tz = tz; d.t = 0;
+      this.events.push({ type: 'dive', team: side });
+    }
+  }
+
   step(dt) {
+    this.keepers(dt);
     const sub = this.sub || 4;
     const h = dt / sub;
     for (let s = 0; s < sub; s++) this.substep(h);

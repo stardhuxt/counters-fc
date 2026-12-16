@@ -4,7 +4,7 @@
 import { ACCOUNT_CONFIG } from './net.js';
 
 let sb = null;
-export let me = null;            // { id, game_name, avatar }
+export let me = null;            // { id, game_name, avatar, xp, design }
 const listeners = [];
 export function onAccountChange(fn) { listeners.push(fn); }
 function changed() { listeners.forEach(fn => { try { fn(me); } catch (e) { /* ignore a broken listener */ } }); }
@@ -23,7 +23,7 @@ export async function initAccounts() {
 
 async function loadProfile(session) {
   if (!session) { me = null; return; }
-  const { data } = await sb.from('game_profiles').select('id, game_name, avatar').eq('id', session.user.id).maybeSingle();
+  const { data } = await sb.from('game_profiles').select('id, game_name, avatar, xp, design').eq('id', session.user.id).maybeSingle();
   me = data || null;
 }
 
@@ -74,6 +74,26 @@ export async function setAvatar(avatar) {
   if (!me) return;
   const { error } = await sb.from('game_profiles').update({ avatar }).eq('id', me.id);
   if (!error) { me.avatar = avatar; changed(); }
+}
+
+// ---------- levels and counter designs (checked by the database) ----------
+export async function addXp(amount) {
+  if (!me || !(amount > 0)) return null;
+  const { data, error } = await sb.rpc('counters_add_xp', { p_amount: Math.round(amount) });
+  if (error) throw error;
+  me.xp = data; changed();
+  return data;
+}
+export async function setDesign(design) {
+  if (!me) return;
+  const { error } = await sb.rpc('counters_set_design', { p_design: design });
+  if (error) throw new Error(/locked/.test(error.message) ? 'Reach a higher level to unlock this design.' : 'Could not save. Check your internet.');
+  me.design = design; changed();
+}
+// another player's public profile (for online matches)
+export async function profileOf(id) {
+  const { data } = await sb.from('game_profiles').select('id, game_name, avatar, xp, design').eq('id', id).maybeSingle();
+  return data;
 }
 
 // ---------- match records ----------

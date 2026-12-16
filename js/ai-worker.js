@@ -2,10 +2,10 @@
 import { Engine } from './engine.js';
 import { search } from './ai.js';
 self.onmessage = (ev) => {
-  const { bodies, ball, fricMul, team, level, maxSpeed, onlyId, job } = ev.data;
+  const { bodies, ball, fricMul, team, level, maxSpeed, onlyId, kickoff, keeperSkill, job } = ev.data;
   const e = new Engine();
-  e.bodies = bodies; e.ball = ball; e.fricMul = fricMul;
+  e.bodies = bodies; e.ball = ball; e.fricMul = fricMul; if (keeperSkill) e.keeperSkill = keeperSkill;
   const t0 = performance.now();
-  const choice = search(e, team, level, maxSpeed, onlyId);
+  const choice = search(e, team, level, maxSpeed, onlyId, kickoff);
   self.postMessage({ job, choice, ms: performance.now() - t0 });
 };

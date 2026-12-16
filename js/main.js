@@ -1,12 +1,13 @@
 // Counters FC: game controller (screens, turns, rules, penalties).
-import { Engine, L, W, SIX_D, SIX_HALF, FORMATIONS, BOX_HALF, BOX_D, CURVE_RATE, BALL_R, SPOT_D, COUNTER_R } from './engine.js';
-import { Renderer, TEAM_STYLE, PALETTE, setTeamColour } from './render.js';
+import { Engine, KEEPER_SKILL, L, W, SIX_D, SIX_HALF, FORMATIONS, BOX_HALF, BOX_D, CURVE_RATE, BALL_R, SPOT_D, COUNTER_R } from './engine.js';
+import { Renderer, TEAM_STYLE, PALETTE, setTeamColour, setTeamDesign } from './render.js';
+import { DESIGNS, designById, designPreview, levelFromXp, levelProgress, rankOf } from './designs.js';
 import { drawPenalty } from './penalty.js';
 import { sfx, setVolume, setCrowd, unlock } from './audio.js';
 import { pickNames } from './names.js';
 import { openRoom, makeCode, cleanCode } from './net.js';
 import { AVATARS, avatarById, avatarSVG } from './avatars.js';
-import { initAccounts, accountsReady, onAccountChange, me as _me, signUp, signIn, signOut, setAvatar, saveMatch, myRecord, headToHead, recentMatches, saveCpuMatch, cpuRecord, recentCpuMatches } from './account.js';
+import { initAccounts, accountsReady, onAccountChange, me as _me, signUp, signIn, signOut, setAvatar, saveMatch, myRecord, headToHead, recentMatches, saveCpuMatch, cpuRecord, recentCpuMatches, addXp, setDesign, profileOf } from './account.js';
 import * as ACC from './account.js';
 import { LEVELS, search, cpuPenaltyKick, cpuPenaltyDive, cpuCornerPicks } from './ai.js';
 
@@ -256,6 +257,46 @@ function buildPrematch() {
 function escapeHtml(s) { return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 $('kickoffBtn').addEventListener('click', () => { unlock(); startMatch(); });
 
+// ---------- counter designs for a match ----------
+function cleanDesign(d) {
+  if (!d || !DESIGNS.some(x => x.id === d.d)) return null;
+  return { d: d.d, av: AVATARS.some(a => a.id === d.av) ? d.av : 'ananse' };
+}
+function localDesigns() {
+  const mine = ACC.me ? cleanDesign({ d: ACC.me.design || 'classic', av: ACC.me.avatar }) : null;
+  if (NET && NET.role === 'host') return [mine, cleanDesign(NET.guestDesign)];
+  return [mine, null];
+}
+// ---------- rematch (online) ----------
+function showRematch() {
+  if (!NET) { $('rematchBar').classList.add('hidden'); return; }
+  NET.rm = NET.rm || [false, false];
+  $('rematchBar').classList.remove('hidden');
+  const me = myTeam(), them = 1 - me;
+  const other = M ? M.teams[them].name : 'Your friend';
+  $('rematchBtn').disabled = NET.rm[me];
+  $('rematchText').textContent = NET.rm[me] && NET.rm[them] ? 'Starting...' : NET.rm[me] ? `Waiting for ${other}...` : NET.rm[them] ? `${other} wants a rematch!` : 'Play again with the same friend';
+}
+function rematchVote(team) {
+  if (!NET) return;
+  NET.rm = NET.rm || [false, false];
+  NET.rm[team] = true;
+  if (NET.role === 'host') {
+    NET.room.send({ t: 'rematch', rm: NET.rm });
+    if (NET.rm[0] && NET.rm[1]) {
+      NET.rm = [false, false];
+      coinTeam = fairRandom() < 0.5 ? 0 : 1;
+      setTimeout(() => { if (NET) { unlock(); startMatch(); } }, 600);
+    }
+  }
+  showRematch();
+}
+$('rematchBtn').addEventListener('click', () => {
+  if (!NET) return;
+  if (NET.role === 'guest') { NET.room.send({ t: 'rematch' }); NET.rm = NET.rm || [false, false]; NET.rm[1] = true; showRematch(); }
+  else rematchVote(0);
+});
+
 // ---------- match setup ----------
 function newStats() { return { presses: 0, touches: 0, shots: 0, onTarget: 0, saves: 0, fouls: 0, goals: 0 }; }
 
@@ -289,26 +330,34 @@ function startMatch(preset) {
   M = {
     engine, teams, mode: setup.mode, kind: setup.kind, target: setup.kind === 'first' ? setup.goals : null,
     score: [0, 0], half: 1, halfLen, clock: halfLen, kickoffFirst: coinTeam,
-    cpuTeam: setup.mode === 'cpu' || setup.mode === 'shootout' ? 1 : null, autoKeeper: setup.mode === 'shootout', online: !!NET, level: setup.level, cpu: null, penHistory: [0, 0, 0],
+    cpuTeam: setup.mode === 'cpu' || setup.mode === 'shootout' ? 1 : null, autoKeeper: false, online: !!NET, level: setup.level, cpu: null, penHistory: [0, 0, 0],
     fouls: [0, 0], stats: [[newStats(), newStats()], [newStats(), newStats()]],
     players: {}, goals: [], touches: [], phase: 'aim', turn: null, shot: null, frames: [],
     calls: [], callTimer: 0, afterCalls: null, replayIdx: 0, pen: null, so: null, paused: false
   };
   engine.bodies.forEach(b => { M.players[b.id] = { touches: 0, goals: 0, assists: 0, presses: 0, xp: 0 }; });
   M.obj = [{}, {}];
+  // counter designs: each logged-in player's own design (the computer and guests without accounts use Classic)
+  const designs = preset && preset.designs ? preset.designs.map(cleanDesign) : localDesigns();
+  designs.forEach((d, t) => setTeamDesign(t, d ? d.d : 'classic', d && d.d === 'avatar' ? avatarSVG(d.av, 'cd' + t) : null));
+  M.designs = designs;
+  // keepers dive by themselves: the computer's keeper as good as its level, everyone else's at Amateur standard
+  engine.keeperSkill = [KEEPER_SKILL.amateur, M.cpuTeam === 1 ? KEEPER_SKILL[M.level] : KEEPER_SKILL.amateur];
   hideScreens();
+  $('rematchBar').classList.add('hidden');
+  if (NET) NET.rm = [false, false];
   screenStack = ['home'];
   $('badgeA').textContent = teams[0].short; $('badgeB').textContent = teams[1].short;
   if (NET) {
     $('netBadge').classList.remove('hidden');
     $('netBadge').textContent = `Online · code ${NET.code}`;
-    if (NET.role === 'host') NET.room.send({ t: 'start', teams, coin: coinTeam, setup: { stadium: setup.stadium, weather: setup.weather, kind: setup.kind, minutes: setup.minutes, goals: setup.goals, mode: 'online', teams: setup.teams } });
+    if (NET.role === 'host') NET.room.send({ t: 'start', teams, coin: coinTeam, designs, setup: { stadium: setup.stadium, weather: setup.weather, kind: setup.kind, minutes: setup.minutes, goals: setup.goals, mode: 'online', teams: setup.teams } });
     else { $('hud').classList.remove('hidden'); M.phase = 'wait'; sfx.whistle(true); return; }
   }
   if (M.mode === 'shootout') { startShootout(coinTeam); return; }
   $('hud').classList.remove('hidden');
   sfx.whistle(true);
-  setTurn(coinTeam, 1);
+  kickoffTurn(coinTeam);
 }
 
 function setTurn(team, presses) {
@@ -337,12 +386,12 @@ try {
 function startCpuThinking() {
   const c = M.cpu;
   c.job = ++aiJob;
-  const msg = { bodies: M.engine.bodies, ball: M.engine.ball, fricMul: M.engine.fricMul, team: M.turn.team, level: M.level, maxSpeed: MAX_SPEED, onlyId: M.turn.onlyId ?? null, job: c.job };
+  const msg = { bodies: M.engine.bodies, ball: M.engine.ball, fricMul: M.engine.fricMul, team: M.turn.team, level: M.level, maxSpeed: MAX_SPEED, onlyId: M.turn.onlyId ?? null, kickoff: !!M.turn.kickoff, keeperSkill: M.engine.keeperSkill, job: c.job };
   if (aiWorker) {
     try { aiWorker.postMessage(JSON.parse(JSON.stringify(msg))); return; } catch (e) { aiWorker = null; }
   }
   // no worker available: think on the main thread (a short pause)
-  setTimeout(() => { if (M && M.cpu && M.cpu.job === msg.job) M.cpu.choice = search(M.engine, msg.team, msg.level, MAX_SPEED, msg.onlyId); }, 30);
+  setTimeout(() => { if (M && M.cpu && M.cpu.job === msg.job) M.cpu.choice = search(M.engine, msg.team, msg.level, MAX_SPEED, msg.onlyId, msg.kickoff); }, 30);
 }
 
 function cpuUpdate(dt) {
@@ -407,7 +456,7 @@ function aimAt(x, y) {
   if (!p) return;
   const dx = p.x - b.x, dz = p.z - b.z;
   if (Math.hypot(dx, dz) < b.r * 1.2) return;
-  aim = norm2(dx, dz);
+  aim = kickoffAim(norm2(dx, dz));
 }
 function norm2(x, z) { const l = Math.hypot(x, z) || 1; return { x: x / l, z: z / l }; }
 
@@ -504,6 +553,7 @@ curveTrack.addEventListener('keydown', e => {
 function firePress(power) {
   const b = M.engine.byId(selectedId);
   if (!b || !aim) return;
+  aim = kickoffAim(aim);
   if (NET && NET.role === 'guest') {
     NET.room.send({ t: 'press', id: b.id, dx: aim.x, dz: aim.z, power, curve });
     sfx.press();
@@ -703,23 +753,9 @@ $('spDone').addEventListener('click', () => {
 // The keeper always takes a goal kick. A normal goal kick keeps everyone where they are.
 // After a missed or saved penalty, both teams first go back to a mixed-up version of their formation.
 
-// Formation positions shaken up a little, with at most one outfield counter per team inside each penalty box.
-function spreadFormation() {
+// Push apart any counters that sit on top of each other (keepers stay put).
+function separateCounters() {
   const E = M.engine;
-  E.resetFormation(M.teams);
-  const outfield = E.counters().filter(b => b.pos !== 'GK');
-  for (const b of outfield) {
-    b.x = Math.min(L - 60, Math.max(60, b.x + (fairRandom() - 0.5) * 150));
-    b.z = Math.min(W - 30, Math.max(30, b.z + (fairRandom() - 0.5) * 150));
-  }
-  const inBoxOf = (b, side) => Math.abs(b.z - W / 2) < BOX_HALF + b.r && (side === 0 ? b.x < BOX_D + b.r : b.x > L - BOX_D - b.r);
-  for (const side of [0, 1]) for (const team of [0, 1]) {
-    const inside = shuffle(outfield.filter(b => b.team === team && inBoxOf(b, side)));
-    for (const b of inside.slice(1)) {
-      b.x = side === 0 ? BOX_D + b.r + 15 + fairRandom() * 90 : L - BOX_D - b.r - 15 - fairRandom() * 90;
-    }
-  }
-  // push apart any counters that ended up on top of each other
   for (let pass = 0; pass < 30; pass++) {
     let moved = false;
     const all = E.counters();
@@ -736,9 +772,48 @@ function spreadFormation() {
     if (!moved) break;
   }
 }
+// Goal kicks: no outfield counter may wait inside the kicking team's 18-yard box. Any that are there move out
+// to the edge of the box (the line), keeping roughly their place along it.
+function clearBoxForGoalKick(team) {
+  const E = M.engine;
+  for (let round = 0; round < 4; round++) {
+    let moved = 0;
+    for (const b of E.counters()) {
+      if (b.pos === 'GK') continue;
+      const inZ = Math.abs(b.z - W / 2) < BOX_HALF + b.r;
+      const inX = team === 0 ? b.x < BOX_D + b.r : b.x > L - BOX_D - b.r;
+      if (!inZ || !inX) continue;
+      b.x = team === 0 ? BOX_D + b.r + 3 + fairRandom() * 12 : L - BOX_D - b.r - 3 - fairRandom() * 12;
+      b.z = Math.min(W - b.r, Math.max(b.r, b.z + (fairRandom() - 0.5) * 40));
+      b.vx = b.vz = 0; moved++;
+    }
+    if (!moved) break;
+    separateCounters();
+  }
+}
+
+// Formation positions shaken up a little, with at most one outfield counter per team inside each penalty box.
+function spreadFormation() {
+  const E = M.engine;
+  E.resetFormation(M.teams);
+  const outfield = E.counters().filter(b => b.pos !== 'GK');
+  for (const b of outfield) {
+    b.x = Math.min(L - 60, Math.max(60, b.x + (fairRandom() - 0.5) * 150));
+    b.z = Math.min(W - 30, Math.max(30, b.z + (fairRandom() - 0.5) * 150));
+  }
+  const inBoxOf = (b, side) => Math.abs(b.z - W / 2) < BOX_HALF + b.r && (side === 0 ? b.x < BOX_D + b.r : b.x > L - BOX_D - b.r);
+  for (const side of [0, 1]) for (const team of [0, 1]) {
+    const inside = shuffle(outfield.filter(b => b.team === team && inBoxOf(b, side)));
+    for (const b of inside.slice(1)) {
+      b.x = side === 0 ? BOX_D + b.r + 15 + fairRandom() * 90 : L - BOX_D - b.r - 15 - fairRandom() * 90;
+    }
+  }
+  separateCounters();
+}
 function setupGoalKick(team, reset) {
   const E = M.engine;
   if (reset) spreadFormation();
+  clearBoxForGoalKick(team);
   const gx = team === 0 ? SIX_D : L - SIX_D;
   E.placeBall(gx, W / 2);
   const gk = E.counters().find(b => b.team === team && b.pos === 'GK');
@@ -996,7 +1071,37 @@ function kickoffAfterGoal(team) {
   if (M.clock <= 0) { endHalf(); return; }
   M.engine.resetFormation(M.teams);
   sfx.whistle();
+  kickoffTurn(team);
+}
+
+// ---------- kick-off ----------
+// The kick-off taker stands on the far side of the ball and must pass it BACK into his own half.
+// Only he may press, and only backwards. After that, normal play.
+function kickoffTurn(team) {
+  const E = M.engine, ball = E.ball, sx = team === 0 ? 1 : -1;   // sx: the way this team attacks
+  const mine = E.counters().filter(b => b.team === team && b.pos !== 'GK');
+  const taker = mine.find(b => b.num === 9) || mine.sort((a, b) => Math.hypot(a.x - ball.x, a.z - ball.z) - Math.hypot(b.x - ball.x, b.z - ball.z))[0];
+  if (taker) {
+    taker.x = ball.x + sx * (taker.r + ball.r + 3); taker.z = ball.z; taker.vx = taker.vz = 0;
+    // the other team waits outside the centre circle
+    for (const b of E.counters()) {
+      if (b.team === team || b.pos === 'GK') continue;
+      if (Math.hypot(b.x - ball.x, b.z - ball.z) < 95) b.x = ball.x + sx * 100;
+    }
+  }
   setTurn(team, 1);
+  if (!taker) return;
+  M.turn.onlyId = taker.id; M.turn.kickoff = true;
+  if (!M.cpu) { selectedId = taker.id; aim = { x: -sx * 0.8, z: 0.6 }; }
+}
+// On a kick-off the aim must point back towards your own goal.
+function kickoffAim(a) {
+  if (!a || !M || !M.turn || !M.turn.kickoff) return a;
+  const back = M.turn.team === 0 ? -1 : 1;
+  // at most about 55 degrees off straight back, so the taker always meets the ball
+  if (a.x * back >= 0.57) return a;
+  const zs = a.z >= 0 ? 1 : -1;
+  return { x: back * 0.57, z: zs * Math.sqrt(1 - 0.57 * 0.57) };
 }
 
 // ---------- instant replay ----------
@@ -1068,7 +1173,7 @@ function startSecondHalf() {
   M.engine.resetFormation(M.teams);
   $('hud').classList.remove('hidden');
   sfx.whistle(true);
-  setTurn(1 - M.kickoffFirst, 1);
+  kickoffTurn(1 - M.kickoffFirst);
 }
 
 function fullTime(afterShootout) {
@@ -1143,10 +1248,11 @@ function objectivesHTML() {
     const total = M.engine.bodies.filter(b => b.team === t).reduce((a, b) => a + M.players[b.id].xp, 0);
     h += `<h4>${escapeHtml(M.teams[t].name).toUpperCase()} OBJECTIVES · ${total} XP IN ALL</h4>` + (rows.join('') || '<div><span class="muted">None this match</span></div>');
   }
-  return h + '<span class="tiny muted">XP is counted per counter. Saving XP to your squad is coming later.</span></div>';
+  return h + '<span class="tiny muted">XP is counted per counter. Your team XP is added to your player level when you are logged in.</span></div>';
 }
 
 function showResults() {
+  $('ftXp').textContent = '';
   $('ftSaved').textContent = !NET && M.cpuTeam != null && !ACC.me && accountsReady() ? 'Log in to save your results.' : '';
   // a match against the computer: save the result to the player's account
   if (!NET && M.cpuTeam != null && !M.saved && ACC.me) {
@@ -1194,9 +1300,36 @@ function showResults() {
     $('motmCap').textContent = '-'; $('motmName').textContent = 'NOT AWARDED'; $('motmText').textContent = 'Nobody touched the ball';
   }
   $('ftGoals').insertAdjacentHTML('beforeend', objectivesHTML());
+  // XP: the logged-in player's team XP goes to their level (online, the host also sends the friend theirs)
+  if (!M.xpGiven) {
+    M.xpGiven = true;
+    const teamXp = t => M.engine.bodies.filter(b => b.team === t).reduce((a, b) => a + M.players[b.id].xp, 0);
+    if (NET && NET.role === 'host') NET.room.send({ t: 'xp', a: Math.min(600, teamXp(1)) });
+    if (!NET || NET.role === 'host') awardXp(Math.min(600, teamXp(0)));
+  }
   showScreen('fulltime');
+  if (NET) { const pa = $('playAgain'); if (pa) { pa.classList.toggle('hidden', NET.role !== 'host'); pa.textContent = 'CHANGE SETUP'; } showRematch(); } else $('playAgain').textContent = 'PLAY AGAIN';
 }
-$('playAgain').addEventListener('click', () => { if (NET && NET.role === 'guest') return; buildPrematch(); showScreen('prematch'); });
+$('playAgain').addEventListener('click', () => { if (NET && NET.role === 'guest') return; $('rematchBar').classList.add('hidden'); buildPrematch(); showScreen('prematch'); });
+
+// add match XP to the logged-in player and show the new level on the full-time screen
+function awardXp(amount) {
+  if (!ACC.me) { if (accountsReady() && amount > 0) setXpLine(`+${amount} XP this match. Log in to keep it and level up.`); return; }
+  const before = levelFromXp(ACC.me.xp || 0);
+  if (!(amount > 0)) { setXpLine(`No XP this match · Level ${before} ${rankOf(before)}`); return; }
+  addXp(amount).then(xp => {
+    const lv = levelFromXp(xp);
+    const unlocked = DESIGNS.filter(d => d.level > before && d.level <= lv).map(d => d.name);
+    let t = `+${amount} XP · Level ${lv} ${rankOf(lv)}`;
+    if (lv > before) t = `<b class="gold">LEVEL UP! Level ${lv} ${rankOf(lv)}</b> · +${amount} XP` + (unlocked.length ? ` · New counter design: ${unlocked.join(', ')}` : '');
+    setXpLine(t);
+    if (lv > before) sfx.goal();
+  }).catch(() => setXpLine('Could not save your XP (check your internet).'));
+}
+function setXpLine(html) {
+  $('ftXp').innerHTML = html;
+  if (NET && NET.role === 'guest') NET.xpText = html;
+}
 
 // ---------- penalties ----------
 // Every counter takes a turn, in a random order, before anyone kicks again (outfield players first, keeper last).
@@ -1677,6 +1810,8 @@ function hostMsg(m) {
     if (ACC.me) setup.teams[0].name = ACC.me.game_name;
     setup.teams[1].name = NET.guestName;
     NET.h2h = null;
+    NET.guestDesign = null;
+    if (NET.guestUid) profileOf(NET.guestUid).then(p => { if (NET && p) NET.guestDesign = { d: p.design, av: p.avatar }; }).catch(() => {});
     if (ACC.me && NET.guestUid) headToHead(NET.guestUid).then(r => { if (!NET) return; NET.h2h = r; NET.room.send({ t: 'h2h', w: r.l, d: r.d, l: r.w }); }).catch(() => {});
     if (setup.teams[1].colour === setup.teams[0].colour) setup.teams[1].colour = (setup.teams[0].colour + 1) % PALETTE.length;
     $('typeBlock').classList.remove('hidden'); $('levelRow').classList.add('hidden'); ['timedPills', 'firstPills'].forEach(id => $(id).parentElement.classList.remove('hidden'));
@@ -1703,7 +1838,8 @@ function hostMsg(m) {
       const p = spFree(b, +x, +z); b.x = p.x; b.z = p.z;
     }
     spConfirm();
-  } else if (m.t === 'spreset' && M.sp) spStage();
+  } else if (m.t === 'rematch' && $('rematchBar') && !$('fulltime').classList.contains('hidden')) rematchVote(1);
+  else if (m.t === 'spreset' && M.sp) spStage();
   else if (m.t === 'skip' && M.phase === 'replay') endReplay();
   else if (m.t === 'start2') startSecondHalf();
   else if (m.t === 'draw') drawVote(1, m.c === 'pens' ? 'pens' : 'end');
@@ -1741,7 +1877,7 @@ function hostState() {
   }
   return {
     ph: M.phase, sc: M.score, h: M.half, ck: Math.ceil(Math.max(0, M.clock)), fo: M.fouls,
-    tn: M.turn ? { tm: M.turn.team, p: M.turn.presses, tr: Math.ceil(Math.max(0, M.turn.timer)), o: M.turn.onlyId ?? null } : null,
+    tn: M.turn ? { tm: M.turn.team, p: M.turn.presses, tr: Math.ceil(Math.max(0, M.turn.timer)), o: M.turn.onlyId ?? null, k: M.turn.kickoff ? 1 : 0 } : null,
     call: callOn ? { ti: $('callTitle').textContent, tx: $('callText').textContent, st: $('call').className } : null,
     rp: M.phase === 'replay', hud: !$('hud').classList.contains('hidden'), penui: !$('penUI').classList.contains('hidden'),
     rm: M.engine.bodies.filter(b => b.removed).map(b => b.id), yl: M.engine.bodies.filter(b => b.yellow).map(b => b.id),
@@ -1753,7 +1889,9 @@ function hostState() {
 // send a results screen (half time, draw choice, full time) to the friend's phone
 function hostSendScreen(id) {
   if (!NET || NET.role !== 'host') return;
-  NET.room.send({ t: 'screen', id, html: $(id).innerHTML });
+  let html = $(id).innerHTML;
+  if (id === 'fulltime') { const tmp = document.createElement('div'); tmp.innerHTML = html; ['#ftSaved', '#ftXp'].forEach(q => { const el = tmp.querySelector(q); if (el) el.textContent = ''; }); html = tmp.innerHTML; }
+  NET.room.send({ t: 'screen', id, html });
 }
 
 // ---------- guest side ----------
@@ -1761,13 +1899,16 @@ function guestMsg(m) {
   if (!NET || !m) return;
   if (m.t === 'leave') { peerLeft(); return; }
   if (m.t === 'saved') { refreshMe(); return; }
+  if (m.t === 'rematch') { NET.rm = Array.isArray(m.rm) ? [!!m.rm[0], !!m.rm[1]] : NET.rm; showRematch(); return; }
+  if (m.t === 'xp' && M && !M.xpGiven) { M.xpGiven = true; awardXp(Math.max(0, Math.min(600, +m.a || 0))); return; }
   if (m.t === 'neterror') { netStatus('Connection problem. Check your internet and try again.', 'bad'); return; }
   if (m.t === 'lobby') { NET.lobby = true; NET.hostName = String(m.host || 'Your friend').slice(0, 20); netStatus(`Connected! ${NET.hostName} is choosing the stadium. The match starts soon.`, 'ok'); return; }
   if (m.t === 'h2h') { const w = +m.w | 0, d = +m.d | 0, l = +m.l | 0; netStatus(`Connected! ${NET.hostName || 'Your friend'} is choosing the stadium. Head to head: you ${w} · draws ${d} · ${NET.hostName || 'them'} ${l}.`, 'ok'); return; }
   if (m.t === 'start') {
     unlock();
     NET.frames = []; NET.pb = null; NET.lastState = null;
-    startMatch({ teams: m.teams, coin: m.coin, setup: m.setup });
+    NET.xpText = null;
+    startMatch({ teams: m.teams, coin: m.coin, setup: m.setup, designs: Array.isArray(m.designs) ? m.designs.slice(0, 2) : null });
     return;
   }
   if (!M) return;
@@ -1775,7 +1916,7 @@ function guestMsg(m) {
   else if (m.t === 'st') guestApplyState(m.s);
   else if (m.t === 'screen' && ['halftime', 'fulltime', 'draw'].includes(m.id)) {
     $(m.id).innerHTML = safeHTML(m.html);
-    if (m.id === 'fulltime') { const pa = $('playAgain'); if (pa) pa.textContent = 'WAITING FOR HOST'; }
+    if (m.id === 'fulltime') { const pa = $('playAgain'); if (pa) pa.classList.add('hidden'); if (NET.xpText) $('ftXp').innerHTML = NET.xpText; showRematch(); }
     $('hud').classList.add('hidden');
     showScreen(m.id);
   }
@@ -1805,7 +1946,7 @@ function guestApplyState(s) {
   M.phase = s.ph;
   if (s.tn) {
     const newTurn = !M.turn || M.turn.team !== s.tn.tm || M.turn.presses !== s.tn.p || (prev && prev.ph !== 'aim' && s.ph === 'aim');
-    M.turn = { team: s.tn.tm, presses: s.tn.p, timer: s.tn.tr, onlyId: s.tn.o };
+    M.turn = { team: s.tn.tm, presses: s.tn.p, timer: s.tn.tr, onlyId: s.tn.o, kickoff: !!s.tn.k };
     if (newTurn && s.ph === 'aim') {
       NET.waiting = false; selectedId = null; aim = null; setCurve(0); resetPlunger();
       if (s.tn.tm === 1 && s.tn.o != null) { selectedId = s.tn.o; }
@@ -1943,6 +2084,8 @@ async function refreshMe() {
   if (u) {
     $('meAv').innerHTML = avatarSVG(u.avatar, 'chip');
     $('meName').textContent = u.game_name;
+    const lv = levelFromXp(u.xp || 0);
+    $('meLv').textContent = `Level ${lv} · ${rankOf(lv)}`;
     $('meRec').textContent = '';
     const [r, c] = await Promise.all([myRecord().catch(() => null), cpuRecord().catch(() => null)]);
     const t = { w: (r?.w || 0) + (c?.w || 0), d: (r?.d || 0) + (c?.d || 0), l: (r?.l || 0) + (c?.l || 0) };
@@ -1957,8 +2100,10 @@ async function openProfile() {
   const u = ACC.me; if (!u) return;
   $('pfAv').innerHTML = avatarSVG(u.avatar, 'pf');
   $('pfName').textContent = u.game_name;
-  avatarGrid($('pfAvGrid'), u.avatar, async id => { $('pfAvNote').textContent = avatarById(id).name + ': ' + avatarById(id).note; await setAvatar(id); $('pfAv').innerHTML = avatarSVG(id, 'pf'); });
+  avatarGrid($('pfAvGrid'), u.avatar, async id => { $('pfAvNote').textContent = avatarById(id).name + ': ' + avatarById(id).note; await setAvatar(id); $('pfAv').innerHTML = avatarSVG(id, 'pf'); designGrid(ACC.me); });
   $('pfAvNote').textContent = avatarById(u.avatar).name + ': ' + avatarById(u.avatar).note;
+  showLevel(u);
+  designGrid(u);
   showScreen('profile');
   const [r, c] = await Promise.all([myRecord().catch(() => null), cpuRecord().catch(() => null)]);
   const set = (p, x) => { $(p + 'W').textContent = x ? x.w : 0; $(p + 'D').textContent = x ? x.d : 0; $(p + 'L').textContent = x ? x.l : 0; };
@@ -1981,6 +2126,39 @@ async function openProfile() {
   ].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 6);
   if (rows.length) $('pfRecent').innerHTML = rows.map(x => x.html).join('');
   fitScreen($('profile'));
+}
+
+// level badge and XP bar on the profile
+function showLevel(u) {
+  const xp = u.xp || 0, pg = levelProgress(xp);
+  $('pfLv').textContent = pg.lv;
+  $('pfRank').textContent = `Level ${pg.lv} · ${rankOf(pg.lv)}`;
+  $('pfXpFill').style.width = Math.round(pg.frac * 100) + '%';
+  $('pfXpText').textContent = pg.lv >= 100 ? `${xp} XP · the top level` : `${xp} XP · ${pg.toNext} XP to level ${pg.lv + 1}`;
+}
+// counter designs: unlocked ones can be picked, locked ones show the level needed
+function designGrid(u) {
+  const g = $('pfDesignGrid');
+  const lv = levelFromXp(u.xp || 0);
+  const main = TEAM_STYLE[0].main;
+  g.innerHTML = '';
+  for (const d of DESIGNS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    const open = lv >= d.level;
+    b.className = (u.design || 'classic') === d.id ? 'on' : open ? '' : 'locked';
+    b.innerHTML = designPreview(d.id, main, d.id === 'avatar' ? avatarSVG(u.avatar, 'dp') : null) + (open ? '' : `<span class="lk">Lv ${d.level}</span>`);
+    b.setAttribute('aria-label', `${d.name}${open ? '' : ', unlocks at level ' + d.level}`);
+    b.addEventListener('click', async () => {
+      if (!open) { $('pfDesignNote').textContent = `${d.name}: ${d.note}. Unlocks at level ${d.level}.`; return; }
+      $('pfDesignNote').textContent = 'Saving...';
+      try { await setDesign(d.id); $('pfDesignNote').textContent = `${d.name}: ${d.note}.`; designGrid(ACC.me); }
+      catch (e) { $('pfDesignNote').textContent = e.message; }
+    });
+    g.appendChild(b);
+  }
+  const cur = designById(u.design);
+  $('pfDesignNote').textContent = `${cur.name}: ${cur.note}.`;
 }
 
 // online play needs an account, so wins and head-to-head can be kept
