@@ -33,9 +33,14 @@ const STADIUMS = [
 ];
 
 // ---------- settings ----------
-const DEFAULT_SETTINGS = { sens: 7, aim: true, vibrate: true, sfx: 80, crowd: true };
+const DEFAULT_SETTINGS = { v: 2, sens: 3, aim: true, vibrate: true, sfx: 80, crowd: true };
 function loadSettings() {
-  try { return Object.assign({}, DEFAULT_SETTINGS, JSON.parse(localStorage.getItem('cfc-settings') || '{}')); }
+  try {
+    const saved = JSON.parse(localStorage.getItem('cfc-settings') || '{}');
+    // older versions saved a sharp spring (7): start everyone on the new, gentler default
+    if (saved.v !== DEFAULT_SETTINGS.v) { delete saved.sens; saved.v = DEFAULT_SETTINGS.v; }
+    return Object.assign({}, DEFAULT_SETTINGS, saved);
+  }
   catch (e) { return Object.assign({}, DEFAULT_SETTINGS); }
 }
 function saveSettings() { try { localStorage.setItem('cfc-settings', JSON.stringify(settings)); } catch (e) { /* storage unavailable */ } }
@@ -207,6 +212,14 @@ $('toPrematch').addEventListener('click', () => { buildPrematch(); showScreen('p
 
 // ---------- prematch ----------
 let coinTeam = 0;
+// a fair random number in [0, 1) from the browser's secure random source (falls back to Math.random)
+function fairRandom() {
+  try { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] / 4294967296; } catch (e) { return Math.random(); }
+}
+function shuffle(list) {
+  for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(fairRandom() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+  return list;
+}
 function miniFormation(team, formation, el) {
   const div = document.createElement('div');
   div.className = 'mini';
@@ -234,7 +247,7 @@ function buildPrematch() {
     miniFormation(i, t.formation, el);
     const s = document.createElement('span'); s.className = 'small muted'; s.textContent = t.formation; el.appendChild(s);
   });
-  coinTeam = Math.random() < 0.5 ? 0 : 1;
+  coinTeam = fairRandom() < 0.5 ? 0 : 1;
   const coin = $('coin');
   coin.classList.remove('flip'); void coin.offsetWidth; coin.classList.add('flip');
   coin.textContent = shortName(setup.teams[coinTeam].name);
@@ -401,7 +414,10 @@ function norm2(x, z) { const l = Math.hypot(x, z) || 1; return { x: x / l, z: z 
 // ---------- plunger ----------
 const knob = $('knob'), track = $('track');
 let pull = null;
-function fullAt() { return 1 - (settings.sens - 1) * 0.06; }
+// How the spring turns a pull into power. Sensitivity 3 (the default) is gentle and even: pull halfway for about half power.
+// Higher sensitivity reaches full power with a shorter pull.
+function fullAt() { return 1 - (settings.sens - 1) * 0.05; }
+function pullCurve() { return Math.max(0.85, 1.2 - (settings.sens - 1) * 0.04); }
 function plungerEnabled() {
   if (!M || M.paused) return false;
   if (M.phase === 'aim') return selectedId != null && !isCpuTurn() && !notMyTurn();
@@ -413,7 +429,7 @@ function setKnob(frac) {
   knob.style.top = (frac * (th - 16) - 6) + 'px';
   $('trackShade').style.top = (frac * th) + 'px';
   $('spring').style.height = Math.max(0, frac * th - 4) + 'px';
-  const power = Math.min(1, frac / fullAt());
+  const power = Math.pow(Math.min(1, frac / fullAt()), pullCurve());
   $('powerPct').textContent = Math.round(power * 100) + '%';
   knob.setAttribute('aria-valuenow', String(Math.round(power * 100)));
   return power;
@@ -496,8 +512,8 @@ function firePress(power) {
   }
   const speed = MAX_SPEED * (0.08 + 0.92 * power);
   M.engine.takeEvents();
-  // hard presses bend less: full power keeps only 40% of the curve, so long-range curlers are hard
-  const curveEff = curve * (1 - 0.6 * Math.max(0, (power - 0.45) / 0.55));
+  // hard presses bend a little less: full power keeps 70% of the curve
+  const curveEff = curve * (1 - 0.3 * Math.max(0, (power - 0.45) / 0.55));
   M.engine.fire(b, aim.x, aim.z, speed, curveEff);
   M.shot = {
     team: b.team, pressed: b.id, hitBall: false, foul: null, goal: null, goalkick: null,
@@ -684,10 +700,45 @@ $('spDone').addEventListener('click', () => {
 });
 
 // ---------- goal kicks ----------
-// The keeper always takes a goal kick. After a corner, both teams first go back to their formation.
+// The keeper always takes a goal kick. A normal goal kick keeps everyone where they are.
+// After a missed or saved penalty, both teams first go back to a mixed-up version of their formation.
+
+// Formation positions shaken up a little, with at most one outfield counter per team inside each penalty box.
+function spreadFormation() {
+  const E = M.engine;
+  E.resetFormation(M.teams);
+  const outfield = E.counters().filter(b => b.pos !== 'GK');
+  for (const b of outfield) {
+    b.x = Math.min(L - 60, Math.max(60, b.x + (fairRandom() - 0.5) * 150));
+    b.z = Math.min(W - 30, Math.max(30, b.z + (fairRandom() - 0.5) * 150));
+  }
+  const inBoxOf = (b, side) => Math.abs(b.z - W / 2) < BOX_HALF + b.r && (side === 0 ? b.x < BOX_D + b.r : b.x > L - BOX_D - b.r);
+  for (const side of [0, 1]) for (const team of [0, 1]) {
+    const inside = shuffle(outfield.filter(b => b.team === team && inBoxOf(b, side)));
+    for (const b of inside.slice(1)) {
+      b.x = side === 0 ? BOX_D + b.r + 15 + fairRandom() * 90 : L - BOX_D - b.r - 15 - fairRandom() * 90;
+    }
+  }
+  // push apart any counters that ended up on top of each other
+  for (let pass = 0; pass < 30; pass++) {
+    let moved = false;
+    const all = E.counters();
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+      const a = all[i], b = all[j];
+      const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz) || 0.01, min = a.r + b.r + 4;
+      if (d >= min) continue;
+      const push = (min - d) / 2, nx = dx / d, nz = dz / d;
+      if (a.pos !== 'GK') { a.x -= nx * push; a.z -= nz * push; }
+      if (b.pos !== 'GK') { b.x += nx * push; b.z += nz * push; }
+      for (const c of [a, b]) { c.x = Math.min(L - c.r, Math.max(c.r, c.x)); c.z = Math.min(W - c.r, Math.max(c.r, c.z)); }
+      moved = true;
+    }
+    if (!moved) break;
+  }
+}
 function setupGoalKick(team, reset) {
   const E = M.engine;
-  if (reset) E.resetFormation(M.teams);
+  if (reset) spreadFormation();
   const gx = team === 0 ? SIX_D : L - SIX_D;
   E.placeBall(gx, W / 2);
   const gk = E.counters().find(b => b.team === team && b.pos === 'GK');
@@ -872,28 +923,14 @@ function resolveShot() {
   }
   // only keepers may stay in their own 6-yard box
   clearSixYardBoxes();
-  // a corner is "live" until the ball is cleared away from that box
-  if (M.cornerLive && Math.abs(E.ball.x - (M.cornerDef === 0 ? 0 : L)) > 330) M.cornerLive = false;
-  // ball over the goal line: corner if the defending team touched it last, else goal kick
+  // ball over the goal line wide of the goal (only an attacker's touch can send it there: the
+  // defending team's own touches bounce back in). Goal kick to the defending keeper; everyone stays where they are.
   let next;
   if (shot.goalkick != null) {
     const defending = shot.goalkick;
-    const lastId = M.touches[M.touches.length - 1];
-    const last = lastId != null ? E.byId(lastId) : null;
-    if (last && last.team === defending) {
-      const attacking = 1 - defending;
-      const cx = defending === 0 ? BALL_R + 2 : L - BALL_R - 2;
-      const cz = E.ball.z < W / 2 ? BALL_R + 2 : W - BALL_R - 2;
-      E.placeBall(cx, cz);
-      queueCall('CORNER', M.teams[attacking].name, 'blue');
-      next = () => startCorner(attacking, defending, cx, cz);
-    } else {
-      const reset = !!M.cornerLive;
-      const gk = setupGoalKick(defending, reset);
-      queueCall('GOAL KICK', M.teams[defending].name, 'blue');
-      next = () => goalKickTurn(defending, gk, twoPresses && defending === opp ? 2 : 1);
-    }
-    M.cornerLive = false;
+    const gk = setupGoalKick(defending, false);
+    queueCall('GOAL KICK', M.teams[defending].name, 'blue');
+    next = () => goalKickTurn(defending, gk, twoPresses && defending === opp ? 2 : 1);
   } else if (freeKick) {
     setupFreeKick(freeKick, opp);
     next = () => setTurn(opp, 1);
@@ -1067,7 +1104,7 @@ function drawVoteTick(dt) {
   dv.left -= dt;
   if (dv.left <= 0) {
     const votes = dv.v.filter(Boolean);
-    const pick = votes.length ? votes[Math.floor(Math.random() * votes.length)] : (Math.random() < 0.5 ? 'pens' : 'end');
+    const pick = votes.length ? votes[Math.floor(fairRandom() * votes.length)] : (fairRandom() < 0.5 ? 'pens' : 'end');
     M.drawVote = null;
     drawChoice(pick);
     return;
@@ -1152,10 +1189,25 @@ function showResults() {
 $('playAgain').addEventListener('click', () => { if (NET && NET.role === 'guest') return; buildPrematch(); showScreen('prematch'); });
 
 // ---------- penalties ----------
+// Every counter takes a turn, in a random order, before anyone kicks again (outfield players first, keeper last).
+function nextKicker(team) {
+  const E = M.engine;
+  if (!M.penOrder) M.penOrder = [[], []];
+  for (let tries = 0; tries < 2; tries++) {
+    const order = M.penOrder[team];
+    while (order.length) {
+      const b = E.byId(order.shift());
+      if (b && !b.removed) return b;
+    }
+    const mine = E.counters().filter(b => b.team === team);
+    M.penOrder[team] = [...shuffle(mine.filter(b => b.pos !== 'GK').map(b => b.id)), ...mine.filter(b => b.pos === 'GK').map(b => b.id)];
+  }
+  return E.counters().find(b => b.team === team);
+}
 function startPenalty(kickTeam, context, then) {
   if (M) M.cornerLive = false;
   const E = M.engine;
-  const kicker = E.counters().find(b => b.team === kickTeam && b.num === 9) || E.counters().find(b => b.team === kickTeam && b.pos === 'FWD') || E.counters().find(b => b.team === kickTeam && b.pos !== 'GK') || E.counters().find(b => b.team === kickTeam);
+  const kicker = nextKicker(kickTeam);
   const keeper = E.counters().find(b => b.team !== kickTeam && b.pos === 'GK') || E.counters().find(b => b.team !== kickTeam);
   M.pen = {
     kickTeam, keeperTeam: 1 - kickTeam, kicker, keeper, kickerNum: kicker.num, keeperNum: keeper.num,
@@ -1316,7 +1368,7 @@ function finishPenalty(scored) {
   } else {
     // saved or missed: goal kick to the keeper's team
     const d = p.keeperTeam;
-    const gk = setupGoalKick(d, false);
+    const gk = setupGoalKick(d, true);
     queueCall('GOAL KICK', M.teams[d].name, 'blue');
     runCalls(() => { if (M.clock <= 0) endHalf(); else goalKickTurn(d, gk, 1); });
   }
@@ -1334,6 +1386,7 @@ function scoreGoalFromPenalty(p) {
 // ---------- shootout ----------
 function startShootout(firstTeam) {
   M.so = { first: firstTeam, kicks: [[], []], made: [0, 0], winner: null, order: 0 };
+  M.penOrder = [[], []];   // a fresh random order of takers for the shootout
   $('hud').classList.remove('hidden');
   nextShootoutKick();
 }
@@ -1939,5 +1992,7 @@ window.__cfc = {
   setCurve(v) { setCurve(v); },
   press(power) { firePress(power); },
   penSide(s) { const p = M.pen; if (p.stage === 'keeper') { p.keeperSide = s; launchPenalty(); } else { p.kickSide = s; p.stage = 'kick-pull'; updatePenaltyUI(); } },
-  penKick(power) { penaltyKick(power); }
+  penKick(power) { penaltyKick(power); },
+  penalty(team) { startPenalty(team, 'match', () => afterPlay(null, null)); },
+  setKnob(frac) { return setKnob(frac); }
 };

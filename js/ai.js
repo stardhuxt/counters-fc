@@ -10,11 +10,11 @@ export const LEVELS = {
     noise: 0.02, powerNoise: 0.03, mistake: 0.03, reply: 5, replyCounters: 2, refine: 2, think: 0.9
   },
   amateur: {
-    name: 'Amateur', counters: 5, powers: [0.3, 0.48, 0.66, 0.84], curves: [0, -0.7, 0.7],
+    name: 'Amateur', counters: 5, powers: [0.3, 0.48, 0.66, 0.84], curves: [0, -0.45, 0.45],
     noise: 0.008, powerNoise: 0.012, mistake: 0, reply: 8, replyCounters: 3, refine: 3, think: 0.8
   },
   professional: {
-    name: 'Professional', counters: 6, powers: [0.26, 0.42, 0.58, 0.74, 0.9], curves: [0, -0.75, 0.75],
+    name: 'Professional', counters: 6, powers: [0.26, 0.42, 0.58, 0.74, 0.9], curves: [0, -0.6, 0.6],
     noise: 0.002, powerNoise: 0.004, mistake: 0, reply: 12, replyCounters: 3, refine: 5, think: 0.7
   }
 };
@@ -72,10 +72,10 @@ function simulate(engine, team, cand, maxSpeed, maxSteps = 420) {
   const e = engine.clone();
   const body = e.byId(cand.id);
   if (!body || body.removed) return null;
-  const curveEff = cand.curve * (1 - 0.6 * Math.max(0, (cand.power - 0.45) / 0.55));
+  const curveEff = cand.curve * (1 - 0.3 * Math.max(0, (cand.power - 0.45) / 0.55));
   e.takeEvents();
   e.fire(body, cand.dx, cand.dz, speedFor(cand.power, maxSpeed), curveEff);
-  const r = { e, hitBall: false, foul: null, goal: null, goalkick: null, out: false, lastTouch: null };
+  const r = { e, hitBall: false, foul: null, goal: null, goalkick: null, out: false, lastTouch: null, startX: engine.ball.x };
   for (let t = 0; t < maxSteps; t++) {
     e.step(STEP);
     for (const ev of e.takeEvents()) {
@@ -108,13 +108,15 @@ function scoreResult(r, team, cand) {
   if (r.foul) score -= e.inBox(team, r.foul.x, r.foul.z) ? 6000 : 900;
   if (r.out) score -= 700;
   if (r.goalkick != null) {
-    if (r.goalkick === team && r.lastTouch && r.lastTouch.team === team) score -= 900;   // a corner given away
-    else score -= 150;
+    score -= 150;   // possession handed to the other keeper
   }
   if (!cand.keeper && !r.hitBall && !r.foul) score -= 250;
   const ball = e.ball;
   const ownGoalX = team === 0 ? 0 : L, goalX = team === 0 ? L : 0;
   score += (team === 0 ? ball.x / L : 1 - ball.x / L) * 700;
+  // always play towards the opponent's goal: moving the ball back towards our own goal costs extra
+  const backwards = team === 0 ? r.startX - ball.x : ball.x - r.startX;
+  if (backwards > 20) score -= backwards * 1.5;
   const theirs = e.counters().filter(b => b.team === opp);
   const ours = e.counters().filter(b => b.team === team && b.pos !== 'GK');
   const theirNearest = Math.min(...theirs.map(b => Math.hypot(b.x - ball.x, b.z - ball.z)));

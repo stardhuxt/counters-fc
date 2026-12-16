@@ -374,8 +374,12 @@ export class Renderer {
     const ctx = this.ctx;
     let x = ball.x, z = ball.z, dx = c.dir.x, dz = c.dir.z;
     const pts = [this.project([x, 1, z])];
+    let turned = 0;
+    const max = c.max || 0.5;
     for (let i = 0; i < 26; i++) {
-      const a = c.amount * c.rate * 0.03;
+      let a = c.amount * c.rate * 0.03;
+      if (Math.abs(turned + a) > max) a = Math.sign(a) * Math.max(0, max - Math.abs(turned));
+      turned += a;
       const nx = dx * Math.cos(a) - dz * Math.sin(a), nz = dx * Math.sin(a) + dz * Math.cos(a);
       dx = nx; dz = nz; x += dx * 12; z += dz * 12;
       pts.push(this.project([x, 1, z]));

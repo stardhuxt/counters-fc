@@ -11,8 +11,8 @@ export const SIX_D = 55, SIX_HALF = 100;
 export const SPOT_D = 110;
 export const CIRCLE_R = 90;
 export const COUNTER_R = 19;
-export const CURVE_RATE = 0.9; // radians per second at full curve
-export const CURVE_MAX = 0.22; // the most a ball can bend in one shot (about 13 degrees)
+export const CURVE_RATE = 1.7; // radians per second at full curve
+export const CURVE_MAX = 0.5; // the most a ball can bend in one shot (about 29 degrees)
 export const BALL_R = 8;
 export const COUNTER_H = 8;
 
@@ -109,7 +109,7 @@ export class Engine {
   }
 
   placeBall(x, z) {
-    Object.assign(this.ball, { x, z, vx: 0, vz: 0, inGoal: false, outOfPlay: false, spin: 0, turned: 0 });
+    Object.assign(this.ball, { x, z, vx: 0, vz: 0, inGoal: false, outOfPlay: false, spin: 0, turned: 0, lt: null });
     // nudge any counter sitting on the ball spot
     for (const b of this.counters()) {
       const d = Math.hypot(b.x - x, b.z - z);
@@ -164,7 +164,7 @@ export class Engine {
           b.vx = vx; b.vz = vz;
           b.turned += a;
         }
-        b.spin *= Math.exp(-0.9 * h);
+        b.spin *= Math.exp(-0.6 * h);
       }
       b.x += b.vx * h; b.z += b.vz * h;
       const k = Math.exp(-b.fric * (this.fricMul || 1) * h);
@@ -204,6 +204,9 @@ export class Engine {
     a.vx -= j * nx * ima; a.vz -= j * nz * ima;
     b.vx += j * nx * imb; b.vz += j * nz * imb;
     if (j > 8) this.events.push({ type: 'contact', a: a.id, b: b.id, strength: j });
+    // remember which team touched the ball last (decides whether it bounces off the goal line)
+    if (a.kind === 'ball' && b.kind === 'counter') a.lt = b.team;
+    else if (b.kind === 'ball' && a.kind === 'counter') b.lt = a.team;
     // the pressed counter's first touch on the ball puts the curve on it
     if (!this.curveGiven && this.curve) {
       const ball = a.kind === 'ball' ? a : b.kind === 'ball' ? b : null;
@@ -232,6 +235,12 @@ export class Engine {
       if (ball.z < ball.r && !(ball.x < 0 || ball.x > L)) { ball.z = ball.r; if (ball.vz < 0) ball.vz = -ball.vz * e; this.events.push({ type: 'wall' }); }
       if (ball.z > W - ball.r && !(ball.x < 0 || ball.x > L)) { ball.z = W - ball.r; if (ball.vz > 0) ball.vz = -ball.vz * e; this.events.push({ type: 'wall' }); }
       for (const side of [0, 1]) {
+        // no corners: a ball the defending team knocks over its own goal line (wide of the goal) bounces back in
+        if (ball.lt === side && !ball.inGoal && !(ball.z > MOUTH_A && ball.z < MOUTH_B)) {
+          if (side === 0 && ball.x < ball.r) { ball.x = ball.r; if (ball.vx < 0) ball.vx = -ball.vx * e; this.events.push({ type: 'wall' }); }
+          if (side === 1 && ball.x > L - ball.r) { ball.x = L - ball.r; if (ball.vx > 0) ball.vx = -ball.vx * e; this.events.push({ type: 'wall' }); }
+          continue;
+        }
         const behind = side === 0 ? ball.x < 0 : ball.x > L;
         if (!behind) continue;
         const inMouth = ball.z > MOUTH_A && ball.z < MOUTH_B;
