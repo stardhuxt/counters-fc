@@ -1,6 +1,7 @@
 // Counters FC: game controller (screens, turns, rules, penalties).
 import { Engine, KEEPER_SKILL, L, W, SIX_D, SIX_HALF, FORMATIONS, BOX_HALF, BOX_D, CURVE_RATE, BALL_R, SPOT_D, COUNTER_R } from './engine.js';
 import { Renderer, TEAM_STYLE, PALETTE, setTeamColour, setTeamDesign } from './render.js';
+import { HELP } from './help.js';
 import { DESIGNS, designById, designPreview, levelFromXp, levelProgress, rankOf } from './designs.js';
 import { drawPenalty } from './penalty.js';
 import { sfx, setVolume, setCrowd, unlock } from './audio.js';
@@ -1801,7 +1802,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 }
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; refreshInstallBtn(); });
 window.addEventListener('appinstalled', () => { installEvent = null; refreshInstallBtn(); });
-$('installBtn').addEventListener('click', async () => {
+async function doInstall() {
   if (installEvent) {
     // Android and computers: the browser's own install box
     installEvent.prompt();
@@ -1817,10 +1818,42 @@ $('installBtn').addEventListener('click', async () => {
                 : 'Tap the <b>Share</b> button (the square with an arrow) at the bottom or top of Safari, scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>. Counters FC will appear on your home screen like any other app.')
     : 'Open your browser menu (the <b>three dots</b> at the top right) and tap <b>Install app</b> or <b>Add to Home screen</b>. Counters FC will appear on your home screen like any other app.';
   $('installHelp').classList.remove('hidden');
-});
+}
+$('installBtn').addEventListener('click', doInstall);
 $('ihClose').addEventListener('click', () => $('installHelp').classList.add('hidden'));
 $('installHelp').addEventListener('click', e => { if (e.target === $('installHelp')) $('installHelp').classList.add('hidden'); });
 refreshInstallBtn();
+
+// ---------- help ----------
+let helpReturn = 'home', helpTopic = 'play';
+function openHelp(from, topic) {
+  helpReturn = from; if (topic) helpTopic = topic;
+  const tabs = $('helpTabs');
+  tabs.innerHTML = '';
+  for (const h of HELP) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = h.title; b.className = h.id === helpTopic ? 'on' : '';
+    b.addEventListener('click', () => { helpTopic = h.id; showHelpTopic(); tabs.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); });
+    tabs.appendChild(b);
+  }
+  showHelpTopic();
+  if (from === 'pause') { $('pause').classList.add('hidden'); }
+  showScreen('help');
+}
+function showHelpTopic() {
+  const h = HELP.find(x => x.id === helpTopic) || HELP[0];
+  const body = $('helpBody');
+  body.innerHTML = h.html;
+  body.scrollTop = 0;
+  const box = body.querySelector('#helpInstallBox');
+  if (box) {
+    if (isInstalled()) box.innerHTML = '<p><b>Counters FC is installed on this phone.</b></p>';
+    else { box.innerHTML = '<button class="bigbtn" type="button">INSTALL NOW</button>'; box.querySelector('button').addEventListener('click', doInstall); }
+  }
+}
+$('helpBtn').addEventListener('click', () => openHelp('home', 'play'));
+$('pauseHelp').addEventListener('click', () => openHelp('pause'));
+$('helpBack').addEventListener('click', () => { if (helpReturn === 'pause') showScreen('pause'); else showScreen('home'); });
 
 // coming back to the game (phone unlocked, app switched back): refresh timing, and online ask the host for the latest
 document.addEventListener('visibilitychange', () => {
