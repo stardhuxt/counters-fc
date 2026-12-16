@@ -176,29 +176,37 @@ function replyThreat(e, opp, maxSpeed, nCounters) {
 }
 
 // The full search. Returns { id, dx, dz, power, curve } or null.
+// Thinking time limit (ms), so the computer never keeps you waiting, even on a slow phone.
+const BUDGET = { beginner: 350, amateur: 600, professional: 1000 };
+const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
 export function search(engine, team, level, maxSpeed, onlyId = null, kickoff = false) {
   const lv = LEVELS[level];
+  const t0 = nowMs(), budget = BUDGET[level] || 600;
+  const left = () => budget - (nowMs() - t0);
   const opts = { counters: onlyId != null ? 1 : lv.counters, powers: lv.powers, curves: lv.curves, only: onlyId, kickoff };
   const list = makeCandidates(engine, team, opts);
   const scored = [];
   for (const c of list) {
+    if (scored.length >= 8 && left() < budget * 0.45) break;   // keep time for the checks below
     const r = simulate(engine, team, c, maxSpeed);
     scored.push({ c, s: scoreResult(r, team, c), r });
   }
   if (!scored.length) return null;
   scored.sort((a, b) => b.s - a.s);
   // think about your best reply to its top few ideas (unless one of them simply scores)
-  const withReply = (it) => { if (it.r && it.r.goal == null) it.s -= replyThreat(it.r.e, 1 - team, maxSpeed, lv.replyCounters) * 0.8; };
+  const withReply = (it) => { if (left() > 0 && it.r && it.r.goal == null) it.s -= replyThreat(it.r.e, 1 - team, maxSpeed, lv.replyCounters) * 0.8; };
   if (scored[0].s < 100000) {
     scored.slice(0, lv.reply).forEach(withReply);
     scored.sort((a, b) => b.s - a.s);
   }
   // fine-tune the winners: small changes of angle and power, then check the best new ones against your reply too
-  if (lv.refine && scored[0].s < 100000) {
+  if (lv.refine && scored[0].s < 100000 && left() > budget * 0.25) {
     const extra = [];
     for (const it of scored.slice(0, lv.refine)) {
       const a0 = Math.atan2(it.c.dz, it.c.dx);
       for (const da of [-0.04, -0.02, 0.02, 0.04]) for (const dp of [-0.06, 0.06]) {
+        if (left() < budget * 0.12) break;
         const c = { ...it.c, dx: Math.cos(a0 + da), dz: Math.sin(a0 + da), power: Math.min(1, Math.max(0.05, it.c.power + dp)) };
         const r = simulate(engine, team, c, maxSpeed);
         extra.push({ c, s: scoreResult(r, team, c), r });

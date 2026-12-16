@@ -1397,7 +1397,7 @@ function finishObjectives() {
   for (const t of [0, 1]) {
     const mine = M.engine.bodies.filter(b => b.team === t && !b.removed);
     if (winner === t) { M.obj[t].win = 1; mine.forEach(b => { M.players[b.id].xp += XP.win; }); }
-    if (s[1 - t] === 0) { const gk = mine.find(b => b.pos === 'GK'); objective(t, 'cleanSheet', gk); }
+    if (s[1 - t] === 0 && M.mode !== 'shootout') { const gk = mine.find(b => b.pos === 'GK'); objective(t, 'cleanSheet', gk); }
   }
 }
 function objectivesHTML() {
@@ -1457,7 +1457,7 @@ function showResults() {
     if (!M.motmDone) { M.motmDone = true; objective(best.team, 'motm', best); }
     $('motmText').textContent = `${M.teams[best.team].short} · ${p.goals} goal${p.goals === 1 ? '' : 's'} · ${p.touches} touches · +${p.xp} XP`;
   } else {
-    $('motmCap').textContent = '-'; $('motmName').textContent = 'NOT AWARDED'; $('motmText').textContent = 'Nobody touched the ball';
+    $('motmCap').textContent = '-'; $('motmName').textContent = 'NOT AWARDED'; $('motmText').textContent = M.mode === 'shootout' ? 'Penalty shootout only' : 'Nobody touched the ball';
   }
   $('ftGoals').insertAdjacentHTML('beforeend', objectivesHTML());
   // XP: the logged-in player's team XP goes to their level (online, the host also sends the friend theirs)
@@ -1718,6 +1718,15 @@ function nextShootoutKick() {
 }
 
 // ---------- pause and settings ----------
+// coming back to the game (phone unlocked, app switched back): refresh timing, and online ask the host for the latest
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  lastT = performance.now();
+  if (NET && NET.role === 'guest' && NET.room) {
+    NET.room.send({ t: 'sync' });
+    if (NET.sim && !NET.sim.own) NET.sim = null;
+  }
+});
 $('pauseBtn').addEventListener('click', () => { if (!M) return; if (!NET) M.paused = true; showScreen('pause'); });
 $('resumeBtn').addEventListener('click', () => { hideScreens(); M.paused = false; lastT = performance.now(); });
 $('quitBtn').addEventListener('click', () => {
@@ -1990,6 +1999,7 @@ function hostMsg(m) {
     updateOnlineButtons();
     return;
   }
+  if (m.t === 'sync') { NET.lastRest = ''; NET.lastState = ''; NET.lastRestAt = 0; NET.lastSend = 0; return; }
   if (!M) return;
   if (m.t === 'press' && M.phase === 'aim' && M.turn && M.turn.team === 1) {
     const b = M.engine.byId(m.id);
@@ -2025,13 +2035,14 @@ function hostTick(now) {
   if (M.phase !== 'moving' && now - (NET.lastRestAt || 0) >= 50) {
     const st = E.exportState();
     const key = JSON.stringify(st.b) + JSON.stringify(st.l);
-    if (key !== NET.lastRest) { NET.lastRest = key; NET.lastRestAt = now; NET.room.send({ t: 'rest', s: st }); }
+    // send when something moved, and every 3 seconds anyway (in case a message was lost on a weak connection)
+    if (key !== NET.lastRest || now - NET.lastRestAt > 3000) { NET.lastRest = key; NET.lastRestAt = now; NET.room.send({ t: 'rest', s: st }); }
   }
   if (M.phase === 'moving') NET.lastRest = '';
   // the scoreboard and what is happening, whenever it changes
   const st = hostState();
   const js = JSON.stringify(st);
-  if (js !== NET.lastState && (now - NET.lastSend > 80 || (NET.lastPh !== st.ph))) { NET.lastState = js; NET.lastSend = now; NET.lastPh = st.ph; NET.room.send({ t: 'st', s: st }); }
+  if ((js !== NET.lastState && (now - NET.lastSend > 80 || NET.lastPh !== st.ph)) || now - NET.lastSend > 2000) { NET.lastState = js; NET.lastSend = now; NET.lastPh = st.ph; NET.room.send({ t: 'st', s: st }); }
 }
 
 function hostState() {
@@ -2437,5 +2448,7 @@ window.__cfc = {
   setKnob(frac) { return setKnob(frac); },
   screenAt(x, z) { return renderer.screenOf({ x, z }); },
   netFixes() { return NET ? NET.fixes || 0 : null; },
+  netRole() { return NET ? NET.role : null; },
+  netWaiting() { return !!(NET && NET.waiting); },
   goalKick(team) { const gk = setupGoalKick(team, false); goalKickTurn(team, gk, 1); }
 };

@@ -473,10 +473,30 @@ export class Renderer {
   }
 
   // Full frame. state: {bodies, ball, selectedId, aim, specialIds, ghosts, time}
+  // The stands, pitch and back of the goals never move, so they are drawn once into a stored picture
+  // and that picture is copied onto the screen each frame (much less work for the phone).
+  drawStatic() {
+    const key = [this.canvas.width, this.canvas.height, this.w, this.h, this.theme, this.weather, this.stadium, this.city, this.S, this.ox, this.oy].join('|');
+    if (key !== this.staticKey) {
+      const c = this.staticCanvas || (this.staticCanvas = document.createElement('canvas'));
+      c.width = this.canvas.width; c.height = this.canvas.height;
+      const g = c.getContext('2d'), main = this.ctx;
+      g.setTransform(this.canvas.width / this.w, 0, 0, this.canvas.height / this.h, 0, 0);
+      g.clearRect(0, 0, this.w, this.h);
+      this.ctx = g;
+      try {
+        this.fanPattern = this.makeFanPattern();
+        this.drawBackground(0);
+        this.drawPitch();
+        this.drawGoal(0, 'back'); this.drawGoal(1, 'back');
+      } finally { this.ctx = main; }
+      this.staticKey = key;
+    }
+    this.ctx.drawImage(this.staticCanvas, 0, 0, this.w, this.h);
+  }
+
   draw(state) {
-    this.drawBackground(state.time || 0);
-    this.drawPitch();
-    this.drawGoal(0, 'back'); this.drawGoal(1, 'back');
+    this.drawStatic();
     for (const gh of state.ghosts || []) this.drawGhost(gh.x, gh.z);
     const sel = state.bodies.find(b => b.id === state.selectedId);
     if (sel) this.drawRing(sel, '#F2B632', 1.8, 3);
