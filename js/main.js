@@ -425,6 +425,7 @@ canvas.addEventListener('pointerdown', e => {
   if (M && !M.paused && M.phase === 'setpiece' && M.sp) { if (spGrab(e.clientX, e.clientY)) { canvas.setPointerCapture(e.pointerId); pointerMode = 'sp'; } return; }
   if (!M || M.paused || M.phase !== 'aim' || isCpuTurn() || notMyTurn()) return;
   canvas.setPointerCapture(e.pointerId);
+  if (gkGrab(e.clientX, e.clientY)) { pointerMode = 'gk'; return; }
   const own = M.engine.counters().filter(b => b.team === M.turn.team && (M.turn.onlyId == null || b.id === M.turn.onlyId));
   let best = null, bd = 1e9;
   for (const b of own) {
@@ -445,8 +446,8 @@ canvas.addEventListener('pointerdown', e => {
   }
   if (selectedId != null) { pointerMode = 'aim'; aimAt(e.clientX, e.clientY); }
 });
-canvas.addEventListener('pointermove', e => { if (pointerMode === 'aim') aimAt(e.clientX, e.clientY); else if (pointerMode === 'sp' && M && M.sp) spMove(e.clientX, e.clientY); });
-canvas.addEventListener('pointerup', () => { if (pointerMode === 'sp' && M && M.sp) spDrop(); pointerMode = null; });
+canvas.addEventListener('pointermove', e => { if (pointerMode === 'gk') gkMove(e.clientX, e.clientY); else if (pointerMode === 'aim') aimAt(e.clientX, e.clientY); else if (pointerMode === 'sp' && M && M.sp) spMove(e.clientX, e.clientY); });
+canvas.addEventListener('pointerup', () => { if (pointerMode === 'sp' && M && M.sp) spDrop(); if (pointerMode === 'gk' && NET && NET.role === 'guest' && M) gkSend(); gkDrag = null; pointerMode = null; });
 canvas.addEventListener('pointercancel', () => { pointerMode = null; });
 
 function aimAt(x, y) {
@@ -818,7 +819,8 @@ function setupGoalKick(team, reset) {
   E.placeBall(gx, W / 2);
   const gk = E.counters().find(b => b.team === team && b.pos === 'GK');
   if (gk) {
-    gk.x = team === 0 ? gx - (gk.r + BALL_R + 4) : gx + (gk.r + BALL_R + 4);
+    // the keeper starts on his goal line, a little way behind the ball; both can be dragged round the 6-yard box
+    gk.x = team === 0 ? gk.r + 2 : L - gk.r - 2;
     gk.z = W / 2; gk.vx = gk.vz = 0;
   }
   return gk;
@@ -826,8 +828,51 @@ function setupGoalKick(team, reset) {
 function goalKickTurn(team, gk, presses) {
   setTurn(team, presses);
   if (!gk || gk.removed) return;
-  M.turn.onlyId = gk.id;
-  if (!M.cpu) { selectedId = gk.id; aim = { x: team === 0 ? 1 : -1, z: 0 }; }
+  M.turn.onlyId = gk.id; M.turn.gk = true;
+  if (!M.cpu) { selectedId = gk.id; aim = norm2(M.engine.ball.x - gk.x, M.engine.ball.z - gk.z); }
+}
+// ---------- goal kick: drag the keeper or the ball anywhere inside the 6-yard box ----------
+function sixClamp(team, x, z, r) {
+  const x0 = team === 0 ? r : L - SIX_D, x1 = team === 0 ? SIX_D : L - r;
+  return { x: Math.min(x1, Math.max(x0, x)), z: Math.min(W / 2 + SIX_HALF - r, Math.max(W / 2 - SIX_HALF + r, z)) };
+}
+// move the keeper ('gk') or the ball to (x, z); refused if the two would overlap
+function gkPlace(what, x, z) {
+  const E = M.engine, gk = E.byId(M.turn.onlyId), ball = E.ball;
+  if (!gk) return false;
+  const body = what === 'ball' ? ball : gk, other = what === 'ball' ? gk : ball;
+  const p = sixClamp(M.turn.team, x, z, body.r);
+  if (Math.hypot(p.x - other.x, p.z - other.z) < body.r + other.r + 2) return false;
+  if (E.counters().some(o => o !== gk && o !== body && Math.hypot(o.x - p.x, o.z - p.z) < o.r + body.r + 1)) return false;
+  body.x = p.x; body.z = p.z; body.vx = body.vz = 0;
+  if (selectedId === gk.id) aim = norm2(ball.x - gk.x, ball.z - gk.z);
+  return true;
+}
+let gkDrag = null;
+function gkGrab(cx, cy) {
+  if (!M.turn || !M.turn.gk || M.cpu || notMyTurn()) return false;
+  const E = M.engine, gk = E.byId(M.turn.onlyId);
+  if (!gk) return false;
+  const pick = Math.max(24, renderer.k * 26);
+  const sb = renderer.screenOf(E.ball), sg = renderer.screenOf(gk);
+  const db = Math.hypot(sb[0] - cx, sb[1] - cy), dg = Math.hypot(sg[0] - cx, sg[1] - cy);
+  if (Math.min(db, dg) > pick) return false;
+  gkDrag = { what: db < dg ? 'ball' : 'gk', sent: 0 };
+  selectedId = gk.id;
+  return true;
+}
+function gkMove(cx, cy) {
+  const p = renderer.unproject(cx, cy);
+  if (!p || !gkDrag) return;
+  gkPlace(gkDrag.what, p.x, p.z);
+  if (NET && NET.role === 'guest') {
+    const now = performance.now();
+    if (now - gkDrag.sent > 90) { gkDrag.sent = now; gkSend(); }
+  }
+}
+function gkSend() {
+  const E = M.engine, gk = E.byId(M.turn.onlyId);
+  if (gk) NET.room.send({ t: 'gkpos', gx: gk.x, gz: gk.z, bx: E.ball.x, bz: E.ball.z });
 }
 
 // ---------- free kick with a wall ----------
@@ -857,6 +902,27 @@ function setupFreeKick(fk, kickTeam) {
       if (d < b.r * 2) { const k = (b.r * 2 + 2) / (d || 1); b.x = Math.min(L - b.r, Math.max(b.r, w.x + (b.x - w.x) * k)); b.z = Math.min(W - b.r, Math.max(b.r, w.z + (b.z - w.z) * k)); }
     }
   }
+  // the free-kick taker: the kicking team's nearest outfield counter stands just behind the ball, facing goal
+  const ball = E.ball;
+  const taker = E.counters().filter(b => b.team === kickTeam && b.pos !== 'GK' && !wall.includes(b))
+    .sort((a, b) => Math.hypot(a.x - bx, a.z - bz) - Math.hypot(b.x - bx, b.z - bz))[0];
+  if (!taker) return null;
+  const back = taker.r + ball.r + 6;
+  taker.x = Math.min(L - taker.r, Math.max(taker.r, bx - dx * back)); taker.z = Math.min(W - taker.r, Math.max(taker.r, bz - dz * back));
+  taker.vx = taker.vz = 0;
+  // nobody else may stand on the taker's spot
+  for (const b of E.counters()) {
+    if (b === taker) continue;
+    const d = Math.hypot(b.x - taker.x, b.z - taker.z), min = b.r + taker.r + 3;
+    if (d < min) { const k = min / (d || 1); b.x = Math.min(L - b.r, Math.max(b.r, taker.x + (b.x - taker.x) * (d ? k : 1) + (d ? 0 : min))); b.z = Math.min(W - b.r, Math.max(b.r, taker.z + (b.z - taker.z) * (d ? k : 1))); }
+  }
+  return taker;
+}
+function freeKickTurn(team, taker) {
+  setTurn(team, 1);
+  if (!taker || taker.removed) return;
+  M.turn.onlyId = taker.id;
+  if (!M.cpu && !notMyTurn()) { selectedId = taker.id; aim = norm2(M.engine.ball.x - taker.x, M.engine.ball.z - taker.z); }
 }
 
 // ---------- 6-yard box rule ----------
@@ -1007,8 +1073,8 @@ function resolveShot() {
     queueCall('GOAL KICK', M.teams[defending].name, 'blue');
     next = () => goalKickTurn(defending, gk, twoPresses && defending === opp ? 2 : 1);
   } else if (freeKick) {
-    setupFreeKick(freeKick, opp);
-    next = () => setTurn(opp, 1);
+    const taker = setupFreeKick(freeKick, opp);
+    next = () => freeKickTurn(opp, taker);
   } else if (twoPresses) {
     next = () => setTurn(opp, 2);
   } else if (M.turn.presses > 0) {
@@ -1622,7 +1688,7 @@ function updateHud() {
   if (M.phase === 'setpiece' && M.sp) { /* set above */ }
   else if (sel) {
     setText('chipName', `${label(sel)} · ${sel.pos}`);
-    setText('chipHint', M.cpu ? 'The computer is about to press.' : 'Drag on the pitch to aim, then pull the spring and let go.');
+    setText('chipHint', M.cpu ? 'The computer is about to press.' : M.turn && M.turn.gk ? 'Goal kick: drag the keeper or the ball anywhere in the 6-yard box, aim, then pull.' : 'Drag on the pitch to aim, then pull the spring and let go.');
     chipCap.textContent = sel.num;
     chipCap.style.setProperty('--c', sel.pos === 'GK' ? TEAM_STYLE[sel.team].keeper : TEAM_STYLE[sel.team].main);
     chipCap.style.color = sel.pos === 'GK' ? TEAM_STYLE[sel.team].keeperText : TEAM_STYLE[sel.team].text;
@@ -1634,7 +1700,7 @@ function updateHud() {
     chipCap.style.color = M.turn ? TEAM_STYLE[M.turn.team].text : '#fff';
   }
   $('plunger').classList.toggle('disabled', !plungerEnabled());
-  if (!(M.phase === 'setpiece' && M.sp)) $('chipHint').style.display = (M.turnCount || 0) <= 4 ? '' : 'none';
+  if (!(M.phase === 'setpiece' && M.sp)) $('chipHint').style.display = (M.turnCount || 0) <= 4 || (M.turn && M.turn.gk && !M.cpu) ? '' : 'none';
   $('curve').classList.toggle('disabled', !curveEnabled());
 }
 
@@ -1838,6 +1904,8 @@ function hostMsg(m) {
       const p = spFree(b, +x, +z); b.x = p.x; b.z = p.z;
     }
     spConfirm();
+  } else if (m.t === 'gkpos' && M.phase === 'aim' && M.turn && M.turn.team === 1 && M.turn.gk) {
+    if ([m.gx, m.gz, m.bx, m.bz].every(v => Number.isFinite(+v))) { gkPlace('gk', +m.gx, +m.gz); gkPlace('ball', +m.bx, +m.bz); }
   } else if (m.t === 'rematch' && $('rematchBar') && !$('fulltime').classList.contains('hidden')) rematchVote(1);
   else if (m.t === 'spreset' && M.sp) spStage();
   else if (m.t === 'skip' && M.phase === 'replay') endReplay();
@@ -1877,7 +1945,7 @@ function hostState() {
   }
   return {
     ph: M.phase, sc: M.score, h: M.half, ck: Math.ceil(Math.max(0, M.clock)), fo: M.fouls,
-    tn: M.turn ? { tm: M.turn.team, p: M.turn.presses, tr: Math.ceil(Math.max(0, M.turn.timer)), o: M.turn.onlyId ?? null, k: M.turn.kickoff ? 1 : 0 } : null,
+    tn: M.turn ? { tm: M.turn.team, p: M.turn.presses, tr: Math.ceil(Math.max(0, M.turn.timer)), o: M.turn.onlyId ?? null, k: M.turn.kickoff ? 1 : 0, g: M.turn.gk ? 1 : 0 } : null,
     call: callOn ? { ti: $('callTitle').textContent, tx: $('callText').textContent, st: $('call').className } : null,
     rp: M.phase === 'replay', hud: !$('hud').classList.contains('hidden'), penui: !$('penUI').classList.contains('hidden'),
     rm: M.engine.bodies.filter(b => b.removed).map(b => b.id), yl: M.engine.bodies.filter(b => b.yellow).map(b => b.id),
@@ -1946,7 +2014,7 @@ function guestApplyState(s) {
   M.phase = s.ph;
   if (s.tn) {
     const newTurn = !M.turn || M.turn.team !== s.tn.tm || M.turn.presses !== s.tn.p || (prev && prev.ph !== 'aim' && s.ph === 'aim');
-    M.turn = { team: s.tn.tm, presses: s.tn.p, timer: s.tn.tr, onlyId: s.tn.o, kickoff: !!s.tn.k };
+    M.turn = { team: s.tn.tm, presses: s.tn.p, timer: s.tn.tr, onlyId: s.tn.o, kickoff: !!s.tn.k, gk: !!s.tn.g };
     if (newTurn && s.ph === 'aim') {
       NET.waiting = false; selectedId = null; aim = null; setCurve(0); resetPlunger();
       if (s.tn.tm === 1 && s.tn.o != null) { selectedId = s.tn.o; }
@@ -2190,5 +2258,7 @@ window.__cfc = {
   penSide(s) { const p = M.pen; if (p.stage === 'keeper') { p.keeperSide = s; launchPenalty(); } else { p.kickSide = s; p.stage = 'kick-pull'; updatePenaltyUI(); } },
   penKick(power) { penaltyKick(power); },
   penalty(team) { startPenalty(team, 'match', () => afterPlay(null, null)); },
-  setKnob(frac) { return setKnob(frac); }
+  setKnob(frac) { return setKnob(frac); },
+  screenAt(x, z) { return renderer.screenOf({ x, z }); },
+  goalKick(team) { const gk = setupGoalKick(team, false); goalKickTurn(team, gk, 1); }
 };

@@ -3,15 +3,16 @@
 // turns out, checks the best ones against your strongest reply, fine-tunes the winner, and plays it.
 import { L, W, BOX_HALF, GOAL_HALF } from './engine.js';
 
-// Every level is strong. Higher levels look at more options, think about your reply and aim more precisely.
+// Beginner: an easy, casual opponent that often picks a so-so press and aims loosely.
+// Amateur: a fair, normal opponent. Professional: very strong (looks at many options, thinks about your reply).
 export const LEVELS = {
   beginner: {
-    name: 'Beginner', counters: 4, powers: [0.35, 0.55, 0.75, 0.92], curves: [0],
-    noise: 0.02, powerNoise: 0.03, mistake: 0.03, reply: 5, replyCounters: 2, refine: 2, think: 0.9
+    name: 'Beginner', counters: 3, powers: [0.4, 0.65, 0.9], curves: [0],
+    noise: 0.09, powerNoise: 0.12, mistake: 0.35, reply: 0, replyCounters: 1, refine: 0, think: 1.0
   },
   amateur: {
-    name: 'Amateur', counters: 5, powers: [0.3, 0.48, 0.66, 0.84], curves: [0, -0.45, 0.45],
-    noise: 0.008, powerNoise: 0.012, mistake: 0, reply: 8, replyCounters: 3, refine: 3, think: 0.8
+    name: 'Amateur', counters: 4, powers: [0.35, 0.55, 0.75, 0.92], curves: [0],
+    noise: 0.04, powerNoise: 0.06, mistake: 0.12, reply: 3, replyCounters: 2, refine: 1, think: 0.9
   },
   professional: {
     name: 'Professional', counters: 6, powers: [0.26, 0.42, 0.58, 0.74, 0.9], curves: [0, -0.6, 0.6],
@@ -209,7 +210,7 @@ export function search(engine, team, level, maxSpeed, onlyId = null, kickoff = f
     scored.sort((a, b) => b.s - a.s);
   }
   let pick = scored[0];
-  if (lv.mistake && Math.random() < lv.mistake) pick = scored[Math.min(scored.length - 1, 1 + Math.floor(Math.random() * 4))];
+  if (lv.mistake && Math.random() < lv.mistake) pick = scored[Math.min(scored.length - 1, 1 + Math.floor(Math.random() * (lv.counters <= 3 ? 10 : 5)))];
   const c = pick.c;
   const ang = Math.atan2(c.dz, c.dx) + (Math.random() - 0.5) * 2 * lv.noise;
   return { id: c.id, dx: Math.cos(ang), dz: Math.sin(ang), power: Math.min(1, Math.max(0.05, c.power + (Math.random() - 0.5) * 2 * lv.powerNoise)), curve: c.curve };

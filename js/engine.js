@@ -48,12 +48,15 @@ export const FORMATIONS = {
   ]
 };
 
-// How well a keeper dives at a shot: reaction delay (s), dive speed, and how far off his aim can be.
+// How well a keeper dives at a shot: reaction delay (s), dive speed, how far off his aim can be,
+// how often he reacts at all (chance), and how often a save spills off him instead of being pushed clear (spill).
 export const KEEPER_SKILL = {
-  beginner: { react: 0.30, speed: 250, err: 42 },
-  amateur: { react: 0.22, speed: 310, err: 32 },
-  professional: { react: 0.15, speed: 370, err: 22 }
+  beginner: { react: 0.34, speed: 240, err: 46, chance: 0.5, spill: 0.2 },
+  amateur: { react: 0.24, speed: 300, err: 32, chance: 0.72, spill: 0.1 },
+  professional: { react: 0.15, speed: 370, err: 20, chance: 0.92, spill: 0.04 }
 };
+// is (x, z) inside the penalty box that team `side` defends?
+function inBoxOf(side, x, z) { return Math.abs(z - W / 2) < BOX_HALF && (side === 0 ? x < BOX_D : x > L - BOX_D); }
 
 export class Engine {
   constructor() {
@@ -96,6 +99,7 @@ export class Engine {
     e.fricMul = this.fricMul;
     e.keeperSkill = this.keeperSkill;
     e.dive = this.dive.map(d => d && { ...d });
+    e.saveRoll = this.saveRoll ? [...this.saveRoll] : [null, null];
     e.sub = 2; // the computer's test runs use a lighter physics step
     return e;
   }
@@ -139,6 +143,7 @@ export class Engine {
     this.curveGiven = false;
     this.ball.spin = 0; this.ball.turned = 0;
     this.dive = [null, null];   // each keeper may dive once per press
+    this.saveRoll = [null, null];
     const len = Math.hypot(dx, dz) || 1;
     body.vx = dx / len * speed;
     body.vz = dz / len * speed;
@@ -180,10 +185,13 @@ export class Engine {
       const vx = ball.vx, toward = side === 0 ? vx < -120 : vx > 120;
       const dist = Math.abs(ball.x - gx);
       if (!d) {
-        if (!toward || dist > 420 || Math.hypot(ball.vx, ball.vz) < 220) continue;
+        // he only reacts once the ball is inside his 18-yard box and heading for goal
+        if (!toward || !inBoxOf(side, ball.x, ball.z) || Math.hypot(ball.vx, ball.vz) < 160) continue;
         const t = dist / Math.abs(vx);
         const zc = ball.z + ball.vz * t;
         if (zc < MOUTH_A - 45 || zc > MOUTH_B + 45) continue;
+        // sometimes he does not move at all
+        if (Math.random() > (sk.chance ?? 1)) { this.dive[side] = { done: true, moving: false }; continue; }
         d = this.dive[side] = { wait: sk.react, z: zc + (Math.random() - 0.5) * 2 * sk.err };
       }
       d.wait -= dt;
@@ -259,6 +267,28 @@ export class Engine {
     a.vx -= j * nx * ima; a.vz -= j * nz * ima;
     b.vx += j * nx * imb; b.vz += j * nz * imb;
     if (j > 8) this.events.push({ type: 'contact', a: a.id, b: b.id, strength: j });
+    // a keeper in his own box who gets to a ball heading for his goal usually pushes it clear;
+    // only now and then does it spill off him (and maybe in)
+    {
+      const ball = a.kind === 'ball' ? a : b.kind === 'ball' ? b : null;
+      const gk = ball === a ? b : a;
+      if (ball && gk.pos === 'GK' && inBoxOf(gk.team, gk.x, gk.z)) {
+        const away = gk.team === 0 ? 1 : -1;
+        if (ball.vx * away < 0 || Math.abs(ball.x - (gk.team === 0 ? 0 : L)) < 60) {
+          if (!this.saveRoll) this.saveRoll = [null, null];
+          if (this.saveRoll[gk.team] == null) this.saveRoll[gk.team] = Math.random() < ((this.keeperSkill[gk.team] || {}).spill ?? 0.1) ? 'spill' : 'clean';
+          if (this.saveRoll[gk.team] === 'clean') {
+            const sp = Math.max(160, Math.hypot(ball.vx, ball.vz) * 0.5);
+            let dz = ball.z - gk.z; dz = Math.max(-1, Math.min(1, dz / (gk.r + ball.r)));
+            const ang = dz * 0.9;   // up to about 50 degrees to the side
+            ball.vx = away * Math.cos(ang) * sp; ball.vz = Math.sin(ang) * sp;
+            ball.spin = 0;
+            ball.x = gk.x + away * (gk.r + ball.r + 1) * Math.cos(ang); ball.z = gk.z + (gk.r + ball.r + 1) * Math.sin(ang);
+            this.events.push({ type: 'save', team: gk.team });
+          }
+        }
+      }
+    }
     // remember which team touched the ball last (decides whether it bounces off the goal line)
     if (a.kind === 'ball' && b.kind === 'counter') a.lt = b.team;
     else if (b.kind === 'ball' && a.kind === 'counter') b.lt = a.team;
