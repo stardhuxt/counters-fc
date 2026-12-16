@@ -1718,6 +1718,36 @@ function nextShootoutKick() {
 }
 
 // ---------- pause and settings ----------
+// ---------- install as an app (works offline against the computer) ----------
+let installEvent = null;
+const isInstalled = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true;
+function refreshInstallBtn() { $('installBtn').classList.toggle('hidden', isInstalled()); }
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; refreshInstallBtn(); });
+window.addEventListener('appinstalled', () => { installEvent = null; refreshInstallBtn(); });
+$('installBtn').addEventListener('click', async () => {
+  if (installEvent) {
+    // Android and computers: the browser's own install box
+    installEvent.prompt();
+    try { await installEvent.userChoice; } catch (e) { /* closed */ }
+    installEvent = null; refreshInstallBtn();
+    return;
+  }
+  const ua = navigator.userAgent || '';
+  const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const iosOther = ios && /CriOS|FxiOS|EdgiOS/.test(ua);
+  $('ihText').innerHTML = ios
+    ? (iosOther ? 'On iPhone, open this page in <b>Safari</b> first. Then tap the <b>Share</b> button (the square with an arrow), scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.'
+                : 'Tap the <b>Share</b> button (the square with an arrow) at the bottom or top of Safari, scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>. Counters FC will appear on your home screen like any other app.')
+    : 'Open your browser menu (the <b>three dots</b> at the top right) and tap <b>Install app</b> or <b>Add to Home screen</b>. Counters FC will appear on your home screen like any other app.';
+  $('installHelp').classList.remove('hidden');
+});
+$('ihClose').addEventListener('click', () => $('installHelp').classList.add('hidden'));
+$('installHelp').addEventListener('click', e => { if (e.target === $('installHelp')) $('installHelp').classList.add('hidden'); });
+refreshInstallBtn();
+
 // coming back to the game (phone unlocked, app switched back): refresh timing, and online ask the host for the latest
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;

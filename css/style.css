@@ -437,3 +437,13 @@ select option{background:#141B52}
 .pmform select{font:inherit;font-weight:700;color:var(--text);background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:10px;padding:6px 10px}
 #kickoffBtn:disabled{opacity:.55;filter:grayscale(.4)}
 .teamrow select:disabled,.teamrow input:disabled{opacity:.55}
+
+/* install the app */
+.installbtn{display:inline-flex;align-items:center;gap:6px;min-height:40px;margin-left:auto;margin-right:8px;border-color:rgba(255,226,122,.55);color:#FFE27A}
+.installbtn + #loginChip{margin-left:0}
+#installHelp{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;background:rgba(5,8,25,.72);padding:16px}
+.ihbox{max-width:420px;width:100%;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;padding:20px}
+.ihbox img{border-radius:16px}
+.ihbox h3{margin:0;font-family:'Lilita One',sans-serif;font-weight:400;font-size:22px}
+.ihbox p{margin:0;color:var(--muted);font-size:14px;line-height:1.5}
+.ihbox p b{color:var(--text)}
