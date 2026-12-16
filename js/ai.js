@@ -8,15 +8,15 @@ import { L, W, BOX_HALF, GOAL_HALF } from './engine.js';
 export const LEVELS = {
   beginner: {
     name: 'Beginner', counters: 3, powers: [0.4, 0.65, 0.9], curves: [0],
-    noise: 0.09, powerNoise: 0.12, mistake: 0.35, reply: 0, replyCounters: 1, refine: 0, think: 1.0
+    noise: 0.09, powerNoise: 0.12, mistake: 0.35, reply: 0, replyCounters: 1, refine: 0, think: 0.5
   },
   amateur: {
     name: 'Amateur', counters: 4, powers: [0.35, 0.55, 0.75, 0.92], curves: [0],
-    noise: 0.04, powerNoise: 0.06, mistake: 0.12, reply: 3, replyCounters: 2, refine: 1, think: 0.9
+    noise: 0.04, powerNoise: 0.06, mistake: 0.12, reply: 3, replyCounters: 2, refine: 1, think: 0.5
   },
   professional: {
     name: 'Professional', counters: 6, powers: [0.26, 0.42, 0.58, 0.74, 0.9], curves: [0, -0.6, 0.6],
-    noise: 0.002, powerNoise: 0.004, mistake: 0, reply: 12, replyCounters: 3, refine: 5, think: 0.7
+    noise: 0.002, powerNoise: 0.004, mistake: 0, reply: 12, replyCounters: 3, refine: 5, think: 0.5
   }
 };
 

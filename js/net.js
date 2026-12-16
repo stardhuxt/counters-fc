@@ -52,13 +52,21 @@ function openSupabase(code, role, onMsg, onPeers) {
 
 function openLocal(code, role, onMsg, onPeers) {
   const bc = new BroadcastChannel('cfc-' + code);
+  // for testing only: ?lag=150&jit=80 delays every message like a slow internet line (keeping their order)
+  let lag = 0, jit = 0, last = 0;
+  try { const q = new URLSearchParams(location.search); lag = +q.get('lag') || 0; jit = +q.get('jit') || 0; } catch (e) { /* no address */ }
+  const deliver = fn => {
+    if (!lag && !jit) return fn();
+    const at = Math.max(last, performance.now() + lag + Math.random() * jit); last = at;
+    setTimeout(fn, at - performance.now());
+  };
   const me = role + '-' + Math.random().toString(36).slice(2, 7);
   const peers = new Map();
   bc.onmessage = ev => {
     const m = ev.data;
     if (m.__ping) { peers.set(m.from, Date.now()); onPeers(peers.size + 1); if (!m.reply) bc.postMessage({ __ping: 1, reply: 1, from: me }); return; }
     if (m.__bye) { peers.delete(m.from); onPeers(peers.size + 1); return; }
-    onMsg(m.payload);
+    deliver(() => onMsg(m.payload));
   };
   setTimeout(() => { onPeers(1); bc.postMessage({ __ping: 1, from: me }); }, 50);
   return {

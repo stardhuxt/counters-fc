@@ -55,6 +55,18 @@ export const KEEPER_SKILL = {
   amateur: { react: 0.24, speed: 300, err: 32, chance: 0.72, spill: 0.1 },
   professional: { react: 0.15, speed: 370, err: 20, chance: 0.92, spill: 0.04 }
 };
+// ---- maths that gives exactly the same answer on every phone and browser ----
+// (+ - * / and sqrt are exact everywhere; exp, sin, cos and hypot can differ in the last digit between browsers,
+// which would make two phones' matches drift apart, so the physics uses these instead)
+const hyp = (x, z) => Math.sqrt(x * x + z * z);
+function dexp(x) {   // e^x for small x (|x| < 0.1)
+  return 1 + x * (1 + x / 2 * (1 + x / 3 * (1 + x / 4 * (1 + x / 5 * (1 + x / 6)))));
+}
+function dsin(a) { const a2 = a * a; return a * (1 - a2 / 6 * (1 - a2 / 20 * (1 - a2 / 42 * (1 - a2 / 72 * (1 - a2 / 110))))); }
+function dcos(a) { const a2 = a * a; return 1 - a2 / 2 * (1 - a2 / 12 * (1 - a2 / 30 * (1 - a2 / 56 * (1 - a2 / 90 * (1 - a2 / 132))))); }
+// a small seeded random number generator, so both phones roll the same keeper dives
+function rngNext(st) { st = (st + 0x6D2B79F5) | 0; let t = Math.imul(st ^ (st >>> 15), 1 | st); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return [st, ((t ^ (t >>> 14)) >>> 0) / 4294967296]; }
+
 // is (x, z) inside the penalty box that team `side` defends?
 function inBoxOf(side, x, z) { return Math.abs(z - W / 2) < BOX_HALF && (side === 0 ? x < BOX_D : x > L - BOX_D); }
 
@@ -62,6 +74,7 @@ export class Engine {
   constructor() {
     this.keeperSkill = [KEEPER_SKILL.amateur, KEEPER_SKILL.amateur];
     this.dive = [null, null];
+    this.rng = 12345;
     this.bodies = [];
     this.ball = null;
     this.events = [];
@@ -100,6 +113,7 @@ export class Engine {
     e.keeperSkill = this.keeperSkill;
     e.dive = this.dive.map(d => d && { ...d });
     e.saveRoll = this.saveRoll ? [...this.saveRoll] : [null, null];
+    e.rng = this.rng;
     e.sub = 2; // the computer's test runs use a lighter physics step
     return e;
   }
@@ -136,15 +150,40 @@ export class Engine {
     }
   }
 
-  // curve: -1 (bends left) to 1 (bends right), passed to the ball when the pressed counter hits it
-  fire(body, dx, dz, speed, curve = 0) {
+  rand() { const [st, v] = rngNext(this.rng | 0); this.rng = st; return v; }
+
+  // The whole moving state, exactly, so another phone can carry on from it.
+  exportState() {
+    const bl = this.ball;
+    return {
+      b: this.bodies.map(b => [b.x, b.z, b.vx, b.vz, b.removed ? 1 : 0]),
+      l: [bl.x, bl.z, bl.vx, bl.vz, bl.spin || 0, bl.turned || 0, bl.lt ?? -1, bl.inGoal ? 1 : 0, bl.outOfPlay ? 1 : 0],
+      d: this.dive, sr: this.saveRoll, p: this.pressedId ?? null, c: this.curve || 0, cg: this.curveGiven ? 1 : 0, r: this.rng | 0
+    };
+  }
+  importState(s) {
+    if (!s || !Array.isArray(s.b) || s.b.length !== this.bodies.length) return false;
+    this.bodies.forEach((b, i) => { const v = s.b[i]; b.x = +v[0]; b.z = +v[1]; b.vx = +v[2]; b.vz = +v[3]; b.removed = !!v[4]; });
+    const bl = this.ball, l = s.l;
+    bl.x = +l[0]; bl.z = +l[1]; bl.vx = +l[2]; bl.vz = +l[3]; bl.spin = +l[4]; bl.turned = +l[5];
+    bl.lt = l[6] < 0 ? null : +l[6]; bl.inGoal = !!l[7]; bl.outOfPlay = !!l[8];
+    this.dive = Array.isArray(s.d) ? s.d.map(d => d && typeof d === 'object' ? { ...d } : null) : [null, null];
+    this.saveRoll = Array.isArray(s.sr) ? [...s.sr] : [null, null];
+    this.pressedId = s.p; this.curve = +s.c || 0; this.curveGiven = !!s.cg; this.rng = s.r | 0;
+    return true;
+  }
+
+  // curve: -1 (bends left) to 1 (bends right), passed to the ball when the pressed counter hits it.
+  // seed: makes the keepers' random choices the same on both phones in an online match.
+  fire(body, dx, dz, speed, curve = 0, seed = null) {
+    this.rng = seed == null ? (Math.random() * 4294967296) | 0 : seed | 0;
     this.pressedId = body.id;
     this.curve = curve;
     this.curveGiven = false;
     this.ball.spin = 0; this.ball.turned = 0;
     this.dive = [null, null];   // each keeper may dive once per press
     this.saveRoll = [null, null];
-    const len = Math.hypot(dx, dz) || 1;
+    const len = hyp(dx, dz) || 1;
     body.vx = dx / len * speed;
     body.vz = dz / len * speed;
   }
@@ -175,7 +214,7 @@ export class Engine {
       if (d && d.done) {
         // stop the dive on the spot he was diving to
         if (d.moving) {
-          const rem = Math.hypot(d.tx - gk.x, d.tz - gk.z), sp = Math.hypot(gk.vx, gk.vz);
+          const rem = hyp(d.tx - gk.x, d.tz - gk.z), sp = hyp(gk.vx, gk.vz);
           if (rem < sp * dt + 2 || (gk.vx * (d.tx - gk.x) + gk.vz * (d.tz - gk.z)) <= 0 || (d.t += dt) > 0.6) { gk.vx = 0; gk.vz = 0; d.moving = false; }
         }
         continue;
@@ -186,20 +225,20 @@ export class Engine {
       const dist = Math.abs(ball.x - gx);
       if (!d) {
         // he only reacts once the ball is inside his 18-yard box and heading for goal
-        if (!toward || !inBoxOf(side, ball.x, ball.z) || Math.hypot(ball.vx, ball.vz) < 160) continue;
+        if (!toward || !inBoxOf(side, ball.x, ball.z) || hyp(ball.vx, ball.vz) < 160) continue;
         const t = dist / Math.abs(vx);
         const zc = ball.z + ball.vz * t;
         if (zc < MOUTH_A - 45 || zc > MOUTH_B + 45) continue;
         // sometimes he does not move at all
-        if (Math.random() > (sk.chance ?? 1)) { this.dive[side] = { done: true, moving: false }; continue; }
-        d = this.dive[side] = { wait: sk.react, z: zc + (Math.random() - 0.5) * 2 * sk.err };
+        if (this.rand() > (sk.chance ?? 1)) { this.dive[side] = { done: true, moving: false }; continue; }
+        d = this.dive[side] = { wait: sk.react, z: zc + (this.rand() - 0.5) * 2 * sk.err };
       }
       d.wait -= dt;
       if (d.wait > 0) continue;
       // dive: towards the crossing point, a little off the line
       const tx = side === 0 ? gk.r + 6 : L - gk.r - 6;
       const tz = Math.min(MOUTH_B + 10, Math.max(MOUTH_A - 10, d.z));
-      const ddx = tx - gk.x, ddz = tz - gk.z, len = Math.hypot(ddx, ddz);
+      const ddx = tx - gk.x, ddz = tz - gk.z, len = hyp(ddx, ddz);
       if (len > 4) { gk.vx = ddx / len * sk.speed; gk.vz = ddz / len * sk.speed; }
       d.done = true; d.moving = len > 4; d.tx = tx; d.tz = tz; d.t = 0;
       this.events.push({ type: 'dive', team: side });
@@ -219,21 +258,21 @@ export class Engine {
       if (b.vx === 0 && b.vz === 0) continue;
       if (b.kind === 'ball' && b.spin) {
         // swerve: turn the ball's path a little each step, fading as it slows
-        const sp0 = Math.hypot(b.vx, b.vz);
+        const sp0 = hyp(b.vx, b.vz);
         if (sp0 > 60 && Math.abs(b.turned) < CURVE_MAX) {
           const a = b.spin * CURVE_RATE * h * Math.min(1, sp0 / 400);
-          const c = Math.cos(a), sn = Math.sin(a);
+          const c = dcos(a), sn = dsin(a);
           const vx = b.vx * c - b.vz * sn, vz = b.vx * sn + b.vz * c;
           b.vx = vx; b.vz = vz;
           b.turned += a;
         }
-        b.spin *= Math.exp(-0.6 * h);
+        b.spin *= dexp(-0.6 * h);
       }
       b.x += b.vx * h; b.z += b.vz * h;
-      const k = Math.exp(-b.fric * (this.fricMul || 1) * h);
+      const k = dexp(-b.fric * (this.fricMul || 1) * h);
       b.vx *= k; b.vz *= k;
       // rolling resistance so things come to a clean stop
-      const sp = Math.hypot(b.vx, b.vz);
+      const sp = hyp(b.vx, b.vz);
       const drop = (b.kind === 'ball' ? 18 : 30) * h;
       if (sp <= drop || sp < 3) { b.vx = 0; b.vz = 0; }
       else { b.vx *= (sp - drop) / sp; b.vz *= (sp - drop) / sp; }
@@ -276,14 +315,15 @@ export class Engine {
         const away = gk.team === 0 ? 1 : -1;
         if (ball.vx * away < 0 || Math.abs(ball.x - (gk.team === 0 ? 0 : L)) < 60) {
           if (!this.saveRoll) this.saveRoll = [null, null];
-          if (this.saveRoll[gk.team] == null) this.saveRoll[gk.team] = Math.random() < ((this.keeperSkill[gk.team] || {}).spill ?? 0.1) ? 'spill' : 'clean';
+          if (this.saveRoll[gk.team] == null) this.saveRoll[gk.team] = this.rand() < ((this.keeperSkill[gk.team] || {}).spill ?? 0.1) ? 'spill' : 'clean';
           if (this.saveRoll[gk.team] === 'clean') {
-            const sp = Math.max(160, Math.hypot(ball.vx, ball.vz) * 0.5);
+            const sp = Math.max(160, hyp(ball.vx, ball.vz) * 0.5);
             let dz = ball.z - gk.z; dz = Math.max(-1, Math.min(1, dz / (gk.r + ball.r)));
             const ang = dz * 0.9;   // up to about 50 degrees to the side
-            ball.vx = away * Math.cos(ang) * sp; ball.vz = Math.sin(ang) * sp;
+            const ca = dcos(ang), sa = dsin(ang);
+            ball.vx = away * ca * sp; ball.vz = sa * sp;
             ball.spin = 0;
-            ball.x = gk.x + away * (gk.r + ball.r + 1) * Math.cos(ang); ball.z = gk.z + (gk.r + ball.r + 1) * Math.sin(ang);
+            ball.x = gk.x + away * (gk.r + ball.r + 1) * ca; ball.z = gk.z + (gk.r + ball.r + 1) * sa;
             this.events.push({ type: 'save', team: gk.team });
           }
         }

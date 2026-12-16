@@ -206,10 +206,15 @@ function buildSetup() {
     inp.value = setup.teams[i].name;
     inp.oninput = () => { setup.teams[i].name = inp.value || (i ? 'Team B' : 'Team A'); };
     sel.innerHTML = Object.keys(FORMATIONS).map(f => `<option${f === setup.teams[i].formation ? ' selected' : ''}>${f}</option>`).join('');
-    sel.onchange = () => { setup.teams[i].formation = sel.value; };
+    sel.onchange = () => { setup.teams[i].formation = sel.value; hostLobbySync(); };
+    // online: the away team (your friend) picks its own formation, and its name is their game name
+    const away = i === 1 && NET && NET.role === 'host';
+    sel.disabled = away; inp.disabled = away;
+    sel.title = away ? 'Your friend picks their own formation' : '';
   });
+  hostLobbySync();
 }
-$('toPrematch').addEventListener('click', () => { buildPrematch(); showScreen('prematch'); });
+$('toPrematch').addEventListener('click', () => { buildPrematch(); showScreen('prematch'); hostLobbySync(); });
 
 // ---------- prematch ----------
 let coinTeam = 0;
@@ -234,28 +239,99 @@ function miniFormation(team, formation, el) {
   });
   el.appendChild(div);
 }
-function buildPrematch() {
+// Which teams may this phone change? Online: only your own. On one phone: both (the computer's team too).
+function canEditTeam(i) {
+  if (NET) return i === (NET.role === 'host' ? 0 : 1);
+  return true;
+}
+function buildPrematch(coin = null) {
   applyTeamColours();
   const st = STADIUMS[setup.stadium];
   $('pmStadium').textContent = st.theme === 'stadium' ? `${st.name}, ${st.city}` : st.name;
-  const h2h = NET && NET.role === 'host' && NET.h2h ? ` · Head to head: you ${NET.h2h.w}, draws ${NET.h2h.d}, ${setup.teams[1].name} ${NET.h2h.l}` : '';
+  const h2h = NET && NET.role === 'host' && NET.h2h ? ` · Head to head: you ${NET.h2h.w}, draws ${NET.h2h.d}, ${setup.teams[1].name} ${NET.h2h.l}` : NET && NET.role === 'guest' && NET.h2hText ? ' · ' + NET.h2hText : '';
+  const wx = (WEATHER.find(w => w[0] === setup.weather) || [0, ''])[1];
   $('pmInfo').textContent = (setup.mode === 'shootout' ? 'Penalty shootout · five kicks each' :
-    setup.kind === 'timed' ? `Two halves of ${setup.minutes} min` : `First to ${setup.goals} goals · halves of ${setup.minutes} min`) + h2h;
+    setup.kind === 'timed' ? `Two halves of ${setup.minutes} min` : `First to ${setup.goals} goals · halves of ${setup.minutes} min`) + (wx ? ' · ' + wx : '') + h2h;
   ['A', 'B'].forEach((k, i) => {
     const el = $('pm' + k);
     const t = setup.teams[i];
-    el.innerHTML = `<div class="tt"><span class="badge" style="background:${TEAM_STYLE[i].main};color:${TEAM_STYLE[i].text}">${shortName(t.name)}</span><b>${escapeHtml(t.name)}</b><span class="tiny muted">${i ? (setup.mode === 'cpu' ? 'Computer · ' + LEVELS[setup.level].name : 'Player 2') : 'Player 1'}</span></div>`;
+    const who = NET ? (i === 0 ? 'Home' : 'Away') + (i === (NET.role === 'host' ? 0 : 1) ? ' · You' : '') : i ? (setup.mode === 'cpu' || setup.mode === 'shootout' ? 'Computer · ' + LEVELS[setup.level].name : 'Player 2') : 'Player 1';
+    el.innerHTML = `<div class="tt"><span class="badge" style="background:${TEAM_STYLE[i].main};color:${TEAM_STYLE[i].text}">${shortName(t.name)}</span><b>${escapeHtml(t.name)}</b><span class="tiny muted">${who}</span></div>`;
     miniFormation(i, t.formation, el);
-    const s = document.createElement('span'); s.className = 'small muted'; s.textContent = t.formation; el.appendChild(s);
+    if (canEditTeam(i)) {
+      // team management: pick a formation and see the line-up change straight away
+      const row = document.createElement('label'); row.className = 'pmform';
+      row.innerHTML = `<span class="tiny muted">Formation</span><select aria-label="${escapeHtml(t.name)} formation">${Object.keys(FORMATIONS).map(f => `<option${f === t.formation ? ' selected' : ''}>${f}</option>`).join('')}</select>`;
+      row.querySelector('select').addEventListener('change', e => {
+        t.formation = e.target.value;
+        if (NET && NET.role === 'guest') NET.room.send({ t: 'form', f: t.formation });
+        buildPrematch(coinTeam); hostLobbySync();
+      });
+      el.appendChild(row);
+    } else {
+      const s2 = document.createElement('span'); s2.className = 'small muted'; s2.textContent = t.formation; el.appendChild(s2);
+    }
   });
-  coinTeam = fairRandom() < 0.5 ? 0 : 1;
-  const coin = $('coin');
-  coin.classList.remove('flip'); void coin.offsetWidth; coin.classList.add('flip');
-  coin.textContent = shortName(setup.teams[coinTeam].name);
+  coinTeam = coin != null ? coin : fairRandom() < 0.5 ? 0 : 1;
+  const cn = $('coin');
+  if (coin == null) { cn.classList.remove('flip'); void cn.offsetWidth; cn.classList.add('flip'); }
+  cn.textContent = shortName(setup.teams[coinTeam].name);
   $('coinText').textContent = `Coin toss: ${setup.teams[coinTeam].name} ${setup.mode === 'shootout' ? 'kick first' : 'kick off'}`;
+  updateOnlineButtons();
+}
+// ---------- online lobby: the home team (host) sets up, the away team (guest) sees it all live ----------
+function lobbyView() {
+  const onPrematch = !$('prematch').classList.contains('hidden');
+  return { stage: onPrematch ? 'prematch' : 'setup', coin: coinTeam,
+    setup: { stadium: setup.stadium, mode: 'online', kind: setup.kind, minutes: setup.minutes, goals: setup.goals, weather: setup.weather,
+      teams: setup.teams.map(t => ({ name: t.name, colour: t.colour, formation: t.formation })) } };
+}
+function hostLobbySync() {
+  if (!NET || NET.role !== 'host' || M || !NET.guestName) return;
+  NET.room.send({ t: 'lobbyview', v: lobbyView() });
+}
+function guestLobby(v) {
+  if (!v || !v.setup) return;
+  if (M) { M = null; NET.ready = false; NET.sim = null; NET.restTarget = null; $('rematchBar').classList.add('hidden'); $('hud').classList.add('hidden'); }
+  const s2 = v.setup;
+  if (STADIUMS[s2.stadium]) setup.stadium = s2.stadium;
+  if (['timed', 'first'].includes(s2.kind)) setup.kind = s2.kind;
+  if ([3, 5, 10].includes(s2.minutes)) setup.minutes = s2.minutes;
+  if ([3, 5, 10].includes(s2.goals)) setup.goals = s2.goals;
+  if (WEATHER.some(w => w[0] === s2.weather)) setup.weather = s2.weather;
+  setup.mode = 'online';
+  (s2.teams || []).slice(0, 2).forEach((t, i) => {
+    if (PALETTE[t.colour]) setup.teams[i].colour = t.colour;
+    setup.teams[i].name = String(t.name || setup.teams[i].name).slice(0, 20);
+    // the away team's formation is ours: keep what we picked
+    if (i === 0 && FORMATIONS[t.formation]) setup.teams[0].formation = t.formation;
+  });
+  NET.lobbyStage = v.stage;
+  buildPrematch(v.coin === 1 ? 1 : 0);
+  if ($('prematch').classList.contains('hidden')) showScreen('prematch');
+}
+// the kick-off button: the guest says READY; the host can only kick off once the guest is ready
+function updateOnlineButtons() {
+  const kb = $('kickoffBtn'), cs = $('prematch').querySelector('[data-go="setup"]');
+  if (!NET) { kb.textContent = 'KICK OFF'; kb.disabled = false; if (cs) cs.classList.remove('hidden'); $('pmHint').textContent = 'Tap a counter, aim, pull the spring, let go.'; return; }
+  if (NET.role === 'guest') {
+    if (cs) cs.classList.add('hidden');
+    kb.disabled = false;
+    kb.textContent = NET.ready ? 'NOT READY' : 'READY';
+    $('pmHint').textContent = NET.ready ? `Waiting for ${setup.teams[0].name} to kick off...` : NET.lobbyStage === 'setup' ? `${setup.teams[0].name} is choosing the stadium and time. Pick your formation, then tap READY.` : 'Pick your formation, then tap READY.';
+  } else {
+    if (cs) cs.classList.remove('hidden');
+    kb.disabled = !NET.guestReady;
+    kb.textContent = NET.guestReady ? 'KICK OFF' : 'WAITING...';
+    $('pmHint').textContent = NET.guestReady ? `${setup.teams[1].name} is ready!` : `Waiting for ${setup.teams[1].name} to pick a formation and tap READY.`;
+  }
 }
 function escapeHtml(s) { return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
-$('kickoffBtn').addEventListener('click', () => { unlock(); startMatch(); });
+$('kickoffBtn').addEventListener('click', () => {
+  if (NET && NET.role === 'guest') { NET.ready = !NET.ready; NET.room.send({ t: 'ready', v: NET.ready, f: setup.teams[1].formation }); updateOnlineButtons(); return; }
+  if (NET && NET.role === 'host' && !NET.guestReady) return;
+  unlock(); startMatch();
+});
 
 // ---------- counter designs for a match ----------
 function cleanDesign(d) {
@@ -345,7 +421,7 @@ function startMatch(preset) {
   engine.keeperSkill = [KEEPER_SKILL.amateur, M.cpuTeam === 1 ? KEEPER_SKILL[M.level] : KEEPER_SKILL.amateur];
   hideScreens();
   $('rematchBar').classList.add('hidden');
-  if (NET) NET.rm = [false, false];
+  if (NET) { NET.rm = [false, false]; NET.ready = false; NET.guestReady = false; }
   screenStack = ['home'];
   $('badgeA').textContent = teams[0].short; $('badgeB').textContent = teams[1].short;
   if (NET) {
@@ -403,7 +479,7 @@ function cpuUpdate(dt) {
       if (!c.choice) { M.cpu = null; M.turn.timer = 0; return; }
       selectedId = c.choice.id; aim = { x: c.choice.dx, z: c.choice.dz };
       setCurve(c.choice.curve);
-      c.stage = 'show'; c.t = 0.75;
+      c.stage = 'show'; c.t = 0.55;
     }
     return;
   }
@@ -551,21 +627,39 @@ curveTrack.addEventListener('keydown', e => {
 });
 
 // ---------- pressing a counter ----------
-function firePress(power) {
+// how hard and how bent a press is (the same sums on both phones in an online match)
+function pressParams(power, crv) {
+  // hard presses bend a little less: full power keeps 70% of the curve
+  return { speed: MAX_SPEED * (0.08 + 0.92 * power), curveEff: crv * (1 - 0.3 * Math.max(0, (power - 0.45) / 0.55)) };
+}
+function newSeed() { return (fairRandom() * 4294967296) | 0; }
+
+function firePress(power, seed = null) {
   const b = M.engine.byId(selectedId);
   if (!b || !aim) return;
   aim = kickoffAim(aim);
   if (NET && NET.role === 'guest') {
-    NET.room.send({ t: 'press', id: b.id, dx: aim.x, dz: aim.z, power, curve });
+    // online, your own press starts moving on your phone at once; the host's phone checks it
+    const E = M.engine, pp = pressParams(power, curve), sd = newSeed();
+    if (NET.restTarget) { E.importState(NET.restTarget); NET.restTarget = null; }
+    E.takeEvents();
+    E.fire(b, aim.x, aim.z, pp.speed, pp.curveEff, sd);
+    NET.sim = { seed: sd, k: 0, acc: 0, hist: new Map(), pend: new Map(), own: true, at: performance.now(), done: false };
+    NET.room.send({ t: 'press', id: b.id, dx: aim.x, dz: aim.z, power, curve, seed: sd });
     sfx.press();
     selectedId = null; NET.waiting = true;
     return;
   }
-  const speed = MAX_SPEED * (0.08 + 0.92 * power);
+  const { speed, curveEff } = pressParams(power, curve);
   M.engine.takeEvents();
-  // hard presses bend a little less: full power keeps 70% of the curve
-  const curveEff = curve * (1 - 0.3 * Math.max(0, (power - 0.45) / 0.55));
-  M.engine.fire(b, aim.x, aim.z, speed, curveEff);
+  const sd = seed == null ? newSeed() : seed | 0;
+  const before = NET && NET.role === 'host' ? M.engine.exportState() : null;
+  M.engine.fire(b, aim.x, aim.z, speed, curveEff, sd);
+  if (before) {
+    // tell the friend's phone exactly what was pressed, so it plays the same move straight away
+    NET.room.send({ t: 'shot', seed: sd, id: b.id, dx: aim.x, dz: aim.z, speed, curve: curveEff, s: before });
+    NET.k = 0;
+  }
   M.shot = {
     team: b.team, pressed: b.id, hitBall: false, foul: null, goal: null, goalkick: null,
     outs: [], keeperTouch: false, enteredBox: false, time: 0, curve, keeper: null
@@ -1376,7 +1470,7 @@ function showResults() {
   showScreen('fulltime');
   if (NET) { const pa = $('playAgain'); if (pa) { pa.classList.toggle('hidden', NET.role !== 'host'); pa.textContent = 'CHANGE SETUP'; } showRematch(); } else $('playAgain').textContent = 'PLAY AGAIN';
 }
-$('playAgain').addEventListener('click', () => { if (NET && NET.role === 'guest') return; $('rematchBar').classList.add('hidden'); buildPrematch(); showScreen('prematch'); });
+$('playAgain').addEventListener('click', () => { if (NET && NET.role === 'guest') return; $('rematchBar').classList.add('hidden'); if (NET) { M = null; NET.guestReady = false; } buildPrematch(); showScreen('prematch'); hostLobbySync(); });
 
 // add match XP to the logged-in player and show the new level on the full-time screen
 function awardXp(amount) {
@@ -1724,6 +1818,7 @@ function update(dt) {
     let n = 0;
     while (acc >= STEP && n < 12) {
       M.engine.step(STEP);
+      if (NET && NET.role === 'host') { NET.k = (NET.k || 0) + 1; if (NET.k % 24 === 0) NET.room.send({ t: 'ck', k: NET.k, s: M.engine.exportState() }); }
       processEvents();
       M.frames.push(M.engine.snapshot());
       if (M.frames.length > 4000) M.frames.shift();
@@ -1829,7 +1924,7 @@ $('onBack').addEventListener('click', () => { netLeave(); showScreen('home'); })
 $('onCreate').addEventListener('click', () => {
   netLeave();
   const code = makeCode();
-  NET = { role: 'host', code, peers: 1, guestName: null, lastState: '', lastSend: 0, frameBuf: [], lastFrameAt: 0, lastPos: '' };
+  NET = { role: 'host', code, peers: 1, guestName: null, lastState: '', lastSend: 0, lastRest: '', lastRestAt: 0, k: 0 };
   NET.room = openRoom(code, 'host', hostMsg, n => { NET && (NET.peers = n); if (NET && n < 2 && M && NET.guestName) peerLeft(); });
   $('onCreateBox').classList.add('hidden'); $('onCodeBox').classList.remove('hidden');
   $('onCodeBig').textContent = code;
@@ -1843,7 +1938,7 @@ $('onJoin').addEventListener('click', () => {
   if (code.length !== 5) { netStatus('The code has 5 letters and numbers. Check it and try again.', 'bad'); return; }
   netLeave();
   const name = ($('onName').value || 'Away Stars').trim().slice(0, 20);
-  NET = { role: 'guest', code, joined: false, frames: [], pb: null, lastState: null };
+  NET = { role: 'guest', code, joined: false, sim: null, restTarget: null, lastState: null };
   NET.room = openRoom(code, 'guest', guestMsg, n => { if (!NET) return; NET.peers = n; if (n >= 2 && !NET.joined) { NET.joined = true; NET.room.send({ t: 'join', name: ACC.me ? ACC.me.game_name : name, uid: ACC.me ? ACC.me.id : null, avatar: ACC.me ? ACC.me.avatar : null }); } if (n < 2 && M && NET.joined) peerLeft(); });
   netStatus('Looking for the match...', '');
   setTimeout(() => { if (NET && NET.role === 'guest' && !NET.lobby && !M) netStatus('No match found with that code yet. Check the code, and that your friend has created the match.', 'bad'); }, 9000);
@@ -1875,7 +1970,7 @@ function hostMsg(m) {
     setup.mode = 'online';
     if (ACC.me) setup.teams[0].name = ACC.me.game_name;
     setup.teams[1].name = NET.guestName;
-    NET.h2h = null;
+    NET.h2h = null; NET.guestReady = false;
     NET.guestDesign = null;
     if (NET.guestUid) profileOf(NET.guestUid).then(p => { if (NET && p) NET.guestDesign = { d: p.design, av: p.avatar }; }).catch(() => {});
     if (ACC.me && NET.guestUid) headToHead(NET.guestUid).then(r => { if (!NET) return; NET.h2h = r; NET.room.send({ t: 'h2h', w: r.l, d: r.d, l: r.w }); }).catch(() => {});
@@ -1887,12 +1982,22 @@ function hostMsg(m) {
     netStatus(`${NET.guestName} joined! Choose the stadium and kick off.`, 'ok');
     return;
   }
+  if (!M && (m.t === 'form' || m.t === 'ready')) {
+    if (FORMATIONS[m.f]) setup.teams[1].formation = m.f;
+    if (m.t === 'ready') NET.guestReady = !!m.v;
+    if (!$('prematch').classList.contains('hidden')) buildPrematch(coinTeam);
+    else if (!$('setup').classList.contains('hidden')) buildSetup();
+    updateOnlineButtons();
+    return;
+  }
   if (!M) return;
   if (m.t === 'press' && M.phase === 'aim' && M.turn && M.turn.team === 1) {
     const b = M.engine.byId(m.id);
     if (!b || b.team !== 1 || (M.turn.onlyId != null && b.id !== M.turn.onlyId)) return;
-    selectedId = b.id; aim = norm2(+m.dx || 0, +m.dz || 0); curve = Math.max(-1, Math.min(1, +m.curve || 0));
-    firePress(Math.max(0, Math.min(1, +m.power || 0)));
+    const dx = +m.dx, dz = +m.dz, len = Math.hypot(dx, dz);
+    if (!Number.isFinite(len) || len < 0.9 || len > 1.1) return;
+    selectedId = b.id; aim = { x: dx, z: dz }; curve = Math.max(-1, Math.min(1, +m.curve || 0));
+    firePress(Math.max(0, Math.min(1, +m.power || 0)), Number.isFinite(+m.seed) ? +m.seed : null);
   } else if (m.t === 'pen' && M.pen) {
     const p = M.pen;
     if (m.side != null && ((p.stage === 'kick-side' || p.stage === 'kick-pull') && p.kickTeam === 1 || p.stage === 'keeper' && p.keeperTeam === 1)) penChoose(Math.max(0, Math.min(2, m.side | 0)));
@@ -1915,22 +2020,18 @@ function hostMsg(m) {
 
 function hostTick(now) {
   const E = M.engine;
-  // positions, 20 times a second, sent in batches of 3
-  if (now - NET.lastFrameAt >= 50) {
-    NET.lastFrameAt = now;
-    const pos = [];
-    for (const b of E.bodies) pos.push(Math.round(b.x * 10) / 10, Math.round(b.z * 10) / 10);
-    pos.push(Math.round(E.ball.x * 10) / 10, Math.round(E.ball.z * 10) / 10);
-    const key = pos.join(',');
-    if (key !== NET.lastPos) { NET.lastPos = key; NET.frameBuf.push([Math.round(now), pos]); }
+  // While the counters are still, send their exact places whenever they change (fouls, set pieces, replays...).
+  // While a press is moving, the friend's phone works the movement out itself (with check-ins every 0.2 s).
+  if (M.phase !== 'moving' && now - (NET.lastRestAt || 0) >= 50) {
+    const st = E.exportState();
+    const key = JSON.stringify(st.b) + JSON.stringify(st.l);
+    if (key !== NET.lastRest) { NET.lastRest = key; NET.lastRestAt = now; NET.room.send({ t: 'rest', s: st }); }
   }
-  if (NET.frameBuf.length >= 3 || (NET.frameBuf.length && now - NET.frameBuf[0][0] > 160)) {
-    NET.room.send({ t: 'fr', f: NET.frameBuf }); NET.frameBuf = [];
-  }
-  // the scoreboard and what is happening, whenever it changes (at most 6 a second)
+  if (M.phase === 'moving') NET.lastRest = '';
+  // the scoreboard and what is happening, whenever it changes
   const st = hostState();
   const js = JSON.stringify(st);
-  if (js !== NET.lastState && now - NET.lastSend > 160) { NET.lastState = js; NET.lastSend = now; NET.room.send({ t: 'st', s: st }); }
+  if (js !== NET.lastState && (now - NET.lastSend > 80 || (NET.lastPh !== st.ph))) { NET.lastState = js; NET.lastSend = now; NET.lastPh = st.ph; NET.room.send({ t: 'st', s: st }); }
 }
 
 function hostState() {
@@ -1971,16 +2072,19 @@ function guestMsg(m) {
   if (m.t === 'xp' && M && !M.xpGiven) { M.xpGiven = true; awardXp(Math.max(0, Math.min(600, +m.a || 0))); return; }
   if (m.t === 'neterror') { netStatus('Connection problem. Check your internet and try again.', 'bad'); return; }
   if (m.t === 'lobby') { NET.lobby = true; NET.hostName = String(m.host || 'Your friend').slice(0, 20); netStatus(`Connected! ${NET.hostName} is choosing the stadium. The match starts soon.`, 'ok'); return; }
-  if (m.t === 'h2h') { const w = +m.w | 0, d = +m.d | 0, l = +m.l | 0; netStatus(`Connected! ${NET.hostName || 'Your friend'} is choosing the stadium. Head to head: you ${w} · draws ${d} · ${NET.hostName || 'them'} ${l}.`, 'ok'); return; }
+  if (m.t === 'lobbyview') { guestLobby(m.v); return; }
+  if (m.t === 'h2h') { const w = +m.w | 0, d = +m.d | 0, l = +m.l | 0; NET.h2hText = `Head to head: you ${w}, draws ${d}, ${NET.hostName || 'them'} ${l}`; if (!$('prematch').classList.contains('hidden')) buildPrematch(coinTeam); netStatus(`Connected! ${NET.hostName || 'Your friend'} is choosing the stadium. Head to head: you ${w} · draws ${d} · ${NET.hostName || 'them'} ${l}.`, 'ok'); return; }
   if (m.t === 'start') {
     unlock();
-    NET.frames = []; NET.pb = null; NET.lastState = null;
+    NET.sim = null; NET.restTarget = null; NET.lastState = null;
     NET.xpText = null;
     startMatch({ teams: m.teams, coin: m.coin, setup: m.setup, designs: Array.isArray(m.designs) ? m.designs.slice(0, 2) : null });
     return;
   }
   if (!M) return;
-  if (m.t === 'fr') { for (const f of m.f || []) NET.frames.push(f); if (NET.frames.length > 200) NET.frames.splice(0, NET.frames.length - 200); }
+  if (m.t === 'shot') guestShot(m);
+  else if (m.t === 'ck') guestCheck(m);
+  else if (m.t === 'rest') guestRest(m.s);
   else if (m.t === 'st') guestApplyState(m.s);
   else if (m.t === 'screen' && ['halftime', 'fulltime', 'draw'].includes(m.id)) {
     $(m.id).innerHTML = safeHTML(m.html);
@@ -2075,24 +2179,88 @@ function guestApplyState(s) {
   if (was !== s.ph && s.ph === 'moving') sfx.press();
 }
 
+// ---- the friend's phone: run each press locally, kept exact by the host's check-ins ----
+function guestShot(m) {
+  const E = M.engine;
+  if (NET.sim && NET.sim.seed === (m.seed | 0)) { NET.sim.confirmed = true; return; }   // our own press, already playing
+  if (!E.importState(m.s)) return;
+  const b = E.byId(m.id);
+  if (!b) return;
+  E.takeEvents();
+  E.fire(b, +m.dx, +m.dz, +m.speed, +m.curve, m.seed | 0);
+  NET.sim = { seed: m.seed | 0, k: 0, acc: 0, hist: new Map(), pend: new Map(), own: false, at: performance.now(), confirmed: true, done: false };
+  NET.restTarget = null;
+  sfx.press();
+}
+function sameState(a, b) {
+  if (!a || !b) return false;
+  for (let i = 0; i < a.b.length; i++) for (let j = 0; j < 4; j++) if (Math.abs(a.b[i][j] - b.b[i][j]) > 0.05) return false;
+  for (let j = 0; j < 4; j++) if (Math.abs(a.l[j] - b.l[j]) > 0.05) return false;
+  return true;
+}
+function guestCheck(m) {
+  const sim = NET.sim, k = m.k | 0;
+  if (!sim) return;
+  sim.lastCk = { k, at: performance.now() };
+  if (k <= sim.k) {
+    // we are already past that moment: if we drifted, go back to the host's state and catch up again
+    if (!sameState(sim.hist.get(k), m.s)) resync(m.s, k);
+  } else sim.pend.set(k, m.s);
+}
+function resync(state, k) {
+  const E = M.engine, sim = NET.sim, ahead = sim.k - k;
+  NET.fixes = (NET.fixes || 0) + 1;
+  if (!E.importState(state)) return;
+  for (let i = 0; i < ahead; i++) E.step(STEP);
+  E.takeEvents();
+  sim.hist.clear();
+}
+function guestRest(state) {
+  if (NET.sim && !NET.sim.done) { NET.restLater = { s: state, at: performance.now() }; return; }
+  NET.sim = null;
+  NET.restTarget = state;
+}
+function guestStep() {
+  const E = M.engine, sim = NET.sim;
+  E.step(STEP);
+  sim.k++;
+  for (const ev of E.takeEvents()) {
+    if (ev.type === 'contact') sfx.click(ev.strength);
+  }
+  if (sim.k % 24 === 0) sim.hist.set(sim.k, E.exportState());
+  const p = sim.pend.get(sim.k);
+  if (p) { sim.pend.delete(sim.k); if (!sameState(sim.hist.get(sim.k), p)) { NET.fixes = (NET.fixes || 0) + 1; E.importState(p); sim.hist.set(sim.k, p); } }
+  if (sim.k > 9 && E.settled()) sim.done = true;
+}
 function guestUpdate(dt) {
-  // play the host's positions about a quarter of a second behind, smoothly
-  const fr = NET.frames;
-  if (fr.length) {
-    if (!NET.pb) NET.pb = fr[0][0];
-    NET.pb += dt * 1000;
-    const newest = fr[fr.length - 1][0];
-    if (newest - NET.pb > 700 || NET.pb > newest + 400) NET.pb = newest - 240;
-    while (fr.length > 2 && fr[1][0] <= NET.pb) fr.shift();
-    const a = fr[0], b = fr[1] || fr[0];
-    const k = b[0] > a[0] ? Math.max(0, Math.min(1, (NET.pb - a[0]) / (b[0] - a[0]))) : 1;
-    const E = M.engine;
-    const settingUp = M.sp && (M.sp.stage === 'attack' ? M.sp.att : M.sp.def) === 1 && !NET.spSent;
-    if (!settingUp) {
-      E.bodies.forEach((body, i) => { body.x = a[1][i * 2] + (b[1][i * 2] - a[1][i * 2]) * k; body.z = a[1][i * 2 + 1] + (b[1][i * 2 + 1] - a[1][i * 2 + 1]) * k; });
-      const n = E.bodies.length;
-      E.ball.x = a[1][n * 2] + (b[1][n * 2] - a[1][n * 2]) * k; E.ball.z = a[1][n * 2 + 1] + (b[1][n * 2 + 1] - a[1][n * 2 + 1]) * k;
+  const E = M.engine, now = performance.now();
+  const sim = NET.sim;
+  if (sim) {
+    if (!sim.done) {
+      sim.acc += dt;
+      // if the host is ahead of us (late message), catch up a little faster
+      let target = sim.k;
+      if (sim.lastCk) target = sim.lastCk.k + Math.floor((now - sim.lastCk.at) / 1000 / STEP);
+      const extra = target - sim.k > 6 ? 2 : 0;
+      let n = 0;
+      const due = Math.floor(sim.acc / STEP);
+      sim.acc -= due * STEP;
+      const todo = Math.min(14, due + extra);
+      while (n < todo && !sim.done) { guestStep(); n++; }
     }
+    // a press of ours the host never accepted (e.g. time ran out): drop it
+    if (sim.own && !sim.confirmed && now - sim.at > 2500) { NET.sim = null; if (NET.restLater) { NET.restTarget = NET.restLater.s; NET.restLater = null; } }
+    // the host has finished: once we have too (or after a short wait), take its exact final places
+    else if (NET.restLater && (sim.done || now - NET.restLater.at > 1500)) { NET.sim = null; NET.restTarget = NET.restLater.s; NET.restLater = null; }
+  }
+  // glide smoothly to the host's resting places, then lock them in exactly
+  const settingUp = M.sp && (M.sp.stage === 'attack' ? M.sp.att : M.sp.def) === 1 && !NET.spSent;
+  if (!NET.sim && NET.restTarget && !settingUp && pointerMode !== 'gk') {
+    const t = NET.restTarget, f = 1 - Math.exp(-dt * 18);
+    let far = 0;
+    E.bodies.forEach((b, i) => { const v = t.b[i]; if (!v) return; b.x += (v[0] - b.x) * f; b.z += (v[1] - b.z) * f; b.vx = 0; b.vz = 0; far = Math.max(far, Math.abs(v[0] - b.x), Math.abs(v[1] - b.z)); });
+    const l = t.l; E.ball.x += (l[0] - E.ball.x) * f; E.ball.z += (l[1] - E.ball.z) * f; far = Math.max(far, Math.abs(l[0] - E.ball.x), Math.abs(l[1] - E.ball.z));
+    if (far < 0.3) { E.importState(t); NET.restTarget = null; }
   }
   if (M.pen && M.pen.stage === 'anim') M.pen.t = Math.min(1, (M.pen.t || 0) + dt / 0.9);
   if (M.turn && M.phase === 'aim') M.turn.timer = Math.max(0, M.turn.timer - dt);
@@ -2268,5 +2436,6 @@ window.__cfc = {
   penalty(team) { startPenalty(team, 'match', () => afterPlay(null, null)); },
   setKnob(frac) { return setKnob(frac); },
   screenAt(x, z) { return renderer.screenOf({ x, z }); },
+  netFixes() { return NET ? NET.fixes || 0 : null; },
   goalKick(team) { const gk = setupGoalKick(team, false); goalKickTurn(team, gk, 1); }
 };
