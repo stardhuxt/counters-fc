@@ -106,21 +106,22 @@ export async function profileOf(id) {
 }
 
 // ---------- match records ----------
-export async function saveMatch({ guestId, hostGoals, guestGoals, pensHost, pensGuest }) {
+export async function saveMatch({ guestId, hostGoals, guestGoals, pensHost, pensGuest, forfeit = false }) {
   if (!me || !guestId) return;
   let winner = null;
   if (hostGoals !== guestGoals) winner = hostGoals > guestGoals ? me.id : guestId;
   else if (pensHost != null && pensHost !== pensGuest) winner = pensHost > pensGuest ? me.id : guestId;
-  await sb.from('game_matches').insert({ host_id: me.id, guest_id: guestId, host_goals: hostGoals, guest_goals: guestGoals, pens_host: pensHost, pens_guest: pensGuest, winner });
+  const { error } = await sb.from('game_matches').insert({ host_id: me.id, guest_id: guestId, host_goals: hostGoals, guest_goals: guestGoals, pens_host: pensHost, pens_guest: pensGuest, winner, forfeit: !!forfeit });
+  if (error) throw error;
 }
 
 // matches against the computer (saved for the logged-in player only)
-export async function saveCpuMatch({ level, mode, myGoals, cpuGoals, myPens, cpuPens }) {
+export async function saveCpuMatch({ level, mode, myGoals, cpuGoals, myPens, cpuPens, forfeit = false }) {
   if (!me) return;
   let result = 'd';
   if (myGoals !== cpuGoals) result = myGoals > cpuGoals ? 'w' : 'l';
   else if (myPens != null && myPens !== cpuPens) result = myPens > cpuPens ? 'w' : 'l';
-  const { error } = await sb.from('game_cpu_matches').insert({ player_id: me.id, level, mode, my_goals: myGoals, cpu_goals: cpuGoals, my_pens: myPens, cpu_pens: cpuPens, result });
+  const { error } = await sb.from('game_cpu_matches').insert({ player_id: me.id, level, mode, my_goals: myGoals, cpu_goals: cpuGoals, my_pens: myPens, cpu_pens: cpuPens, result, forfeit: !!forfeit });
   if (error) throw error;
 }
 export async function cpuRecord() {

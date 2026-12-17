@@ -470,3 +470,10 @@ select option{background:#141B52}
 .helptable th{color:var(--muted);font-weight:700;font-size:12px;text-transform:uppercase}
 #helpInstallBox{margin:6px 0 10px}
 #helpInstallBox .bigbtn{font-size:15px;padding:10px 18px}
+
+/* leave / pause / toast */
+#leaveAsk{position:fixed;inset:0;z-index:85;display:flex;align-items:center;justify-content:center;background:rgba(5,8,25,.72);padding:16px}
+#leaveAsk .drawbtns{display:flex;gap:10px;justify-content:center}
+#toast{position:fixed;left:50%;top:calc(64px + env(safe-area-inset-top,0px));transform:translateX(-50%);z-index:90;padding:10px 16px;border-radius:999px;background:rgba(14,18,48,.95);border:1px solid var(--line);color:var(--text);font-weight:700;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.4);pointer-events:none}
+#pauseInfo{margin:0 0 6px;text-align:center}
+#pauseInfo b{color:#FFE27A}

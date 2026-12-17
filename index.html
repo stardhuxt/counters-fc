@@ -225,7 +225,7 @@
     <div class="pmvs"><b>VS</b><span class="coin" id="coin">A</span><span class="tiny" id="coinText">Coin toss</span></div>
     <div class="panel pmteam" id="pmB"></div>
   </div>
-  <div class="pmfoot"><button class="obtn" data-go="setup">Change setup</button><span class="muted small" id="pmHint"></span><button class="bigbtn" id="kickoffBtn">KICK OFF</button></div>
+  <div class="pmfoot"><button class="obtn hidden" id="pmLeave" type="button">Leave</button><button class="obtn" data-go="setup">Change setup</button><span class="muted small" id="pmHint"></span><button class="bigbtn" id="kickoffBtn">KICK OFF</button></div>
 </section>
 
 <section id="halftime" class="screen hidden overlay">
@@ -262,6 +262,14 @@
     <button id="ihClose" class="bigbtn small" type="button">OK</button>
   </div>
 </div>
+<div id="leaveAsk" class="hidden" role="dialog" aria-modal="true" aria-labelledby="laTitle">
+  <div class="ihbox panel">
+    <h3 id="laTitle">Leave the match?</h3>
+    <p id="laText"></p>
+    <div class="drawbtns"><button class="obtn" id="laStay" type="button">Stay</button><button class="bigbtn small" id="laGo" type="button">LEAVE</button></div>
+  </div>
+</div>
+<div id="toast" class="hidden" role="status"></div>
 <div id="rematchBar" class="hidden"><button id="rematchBtn" class="bigbtn" type="button">REMATCH</button><span id="rematchText"></span></div>
 
 <section id="draw" class="screen hidden overlay center">
@@ -289,12 +297,13 @@
 
 <section id="pause" class="screen hidden overlay center">
   <div class="panel drawbox">
-    <h1 class="gold">PAUSED</h1>
+    <h1 class="gold" id="pauseTitle">PAUSED</h1>
+    <p id="pauseInfo" class="small muted"></p>
     <button class="bigbtn" id="resumeBtn">RESUME</button>
     <div class="drawbtns">
       <button class="obtn" id="pauseSettings">Settings</button>
       <button class="obtn" id="pauseHelp">Help</button>
-      <button class="obtn" id="quitBtn">Quit match</button>
+      <button class="obtn" id="quitBtn">Leave match</button>
     </div>
   </div>
 </section>

@@ -311,9 +311,11 @@ function guestLobby(v) {
   buildPrematch(v.coin === 1 ? 1 : 0);
   if ($('prematch').classList.contains('hidden')) showScreen('prematch');
 }
+$('pmLeave').addEventListener('click', () => { if (NET) { NET.room.send({ t: 'forfeit' }); netLeave(); } M = null; showScreen('home'); });
 // the kick-off button: the guest says READY; the host can only kick off once the guest is ready
 function updateOnlineButtons() {
   const kb = $('kickoffBtn'), cs = $('prematch').querySelector('[data-go="setup"]');
+  $('pmLeave').classList.toggle('hidden', !NET);
   if (!NET) { kb.textContent = 'KICK OFF'; kb.disabled = false; if (cs) cs.classList.remove('hidden'); $('pmHint').textContent = ''; return; }
   if (NET.role === 'guest') {
     if (cs) cs.classList.add('hidden');
@@ -553,8 +555,26 @@ function leverForPenalty(p) {
   if (p.stage === 'both') return penRole(p) === 'kick' && !p.kickSent;
   return false;
 }
+// The aim arrow belongs only to the player whose turn it is. When your turn starts, the counter nearest the ball
+// is picked for you with the arrow pointing at the ball (tap another counter to change it).
+function syncSelection() {
+  if (!M || M.phase !== 'aim' || !M.turn || M.paused) return;
+  if (M.cpu) return;
+  if (notMyTurn()) { if (selectedId != null && pointerMode !== 'aim') { selectedId = null; aim = null; } return; }
+  if (NET && NET.waiting) return;
+  const E = M.engine, t = M.turn.team;
+  const cur = selectedId != null ? E.byId(selectedId) : null;
+  if (cur && !cur.removed && cur.team === t) { if (!aim) aim = kickoffAim(norm2(E.ball.x - cur.x, E.ball.z - cur.z)); return; }
+  let b = M.turn.onlyId != null ? E.byId(M.turn.onlyId) : null;
+  if (!b) b = E.counters().filter(c => c.team === t && !c.removed && c.pos !== 'GK')
+    .sort((a, c) => Math.hypot(a.x - E.ball.x, a.z - E.ball.z) - Math.hypot(c.x - E.ball.x, c.z - E.ball.z))[0];
+  if (!b) return;
+  selectedId = b.id;
+  aim = kickoffAim(norm2(E.ball.x - b.x, E.ball.z - b.z));
+}
 function syncLever() {
   if (!M) return;
+  syncSelection();
   const show = M.phase === 'penalty' ? leverForPenalty(M.pen) : !M.pen;
   $('plunger').classList.toggle('hidden', !show);
   $('plunger').classList.toggle('disabled', !plungerEnabled());
@@ -1434,24 +1454,25 @@ function showResults() {
     M.saved = true;
     const human = 1 - M.cpuTeam;
     saveCpuMatch({ level: M.level, mode: M.mode === 'shootout' ? 'shootout' : 'match', myGoals: M.score[human], cpuGoals: M.score[M.cpuTeam],
-      myPens: M.so ? M.so.made[human] : null, cpuPens: M.so ? M.so.made[M.cpuTeam] : null })
+      myPens: M.so ? M.so.made[human] : null, cpuPens: M.so ? M.so.made[M.cpuTeam] : null, forfeit: !!M.forfeit })
       .then(() => { refreshMe(); $('ftSaved').textContent = 'Result saved to your profile.'; })
       .catch(() => { $('ftSaved').textContent = 'Could not save this result (check your internet).'; });
   }
   if (NET && NET.role === 'host' && !M.saved && NET.guestUid && ACC.me) {
     M.saved = true;
-    saveMatch({ guestId: NET.guestUid, hostGoals: M.score[0], guestGoals: M.score[1], pensHost: M.so ? M.so.made[0] : null, pensGuest: M.so ? M.so.made[1] : null })
+    saveMatch({ guestId: NET.guestUid, hostGoals: M.score[0], guestGoals: M.score[1], pensHost: M.so ? M.so.made[0] : null, pensGuest: M.so ? M.so.made[1] : null, forfeit: !!M.forfeit })
       .then(() => { refreshMe(); if (NET) NET.room.send({ t: 'saved' }); }).catch(() => {});
   }
   const s = M.score;
   let title;
-  if (M.so) {
+  if (M.forfeit) title = `${M.teams[1 - M.forfeit.loser].name.toUpperCase()} WIN · FORFEIT`;
+  else if (M.so) {
     const w = M.so.winner;
     title = `${M.teams[w].name.toUpperCase()} WIN ON PENALTIES`;
   } else if (s[0] === s[1]) title = 'DRAW';
   else title = `${M.teams[s[0] > s[1] ? 0 : 1].name.toUpperCase()} WIN`;
   $('ftTitle').textContent = title;
-  $('ftStadium').textContent = 'FULL TIME · ' + STADIUMS[setup.stadium].name.toUpperCase();
+  $('ftStadium').textContent = (M.forfeit ? `${M.teams[M.forfeit.loser].name.toUpperCase()} LEFT THE MATCH · ` : 'FULL TIME · ') + STADIUMS[setup.stadium].name.toUpperCase();
   $('ftScore').textContent = `${M.teams[0].short} ${s[0]} : ${s[1]} ${M.teams[1].short}` + (M.so ? `  (pens ${M.so.made[0]} : ${M.so.made[1]})` : '');
   $('ftGoals').innerHTML = M.goals.length ? M.goals.map(g => `<div><b style="color:${g.team ? '#F7A98F' : '#9FE0B5'}">${escapeHtml(g.scorer)}</b> ${g.own ? '(own goal) ' : ''}${g.pen ? '(pen) ' : ''}<span class="muted">${g.time}${g.assist ? ' · assist ' + escapeHtml(g.assist) : ''}</span></div>`).join('') : '<span class="muted">No goals</span>';
   renderStats($('ftStats'), null);
@@ -1864,15 +1885,135 @@ document.addEventListener('visibilitychange', () => {
     if (NET.sim && !NET.sim.own) NET.sim = null;
   }
 });
-$('pauseBtn').addEventListener('click', () => { if (!M) return; if (!NET) M.paused = true; showScreen('pause'); });
-$('resumeBtn').addEventListener('click', () => { hideScreens(); M.paused = false; lastT = performance.now(); });
-$('quitBtn').addEventListener('click', () => {
-  netLeave();
-  M = null; selectedId = null;
+// ---------- pause and leaving ----------
+// Offline: pause any time. Online: you may pause only on your own turn, once in each half (two in a match),
+// for up to 20 seconds; the game then carries on by itself, and your turn clock continues where it stopped.
+const PAUSE_SECS = 20;
+function toast(text) {
+  const t = $('toast'); t.textContent = text; t.classList.remove('hidden');
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.add('hidden'), 2600);
+}
+function pauseRefusal() {
+  if (!M || !M.turn) return 'You can only pause during play.';
+  if (notMyTurn() || M.phase !== 'aim' || NET.waiting) return 'You can only pause on your turn.';
+  const used = (M.pauseUsed || [[0, 0], [0, 0]])[myTeam()];
+  if (used[0] && used[1]) return 'You have used both of your pauses.';
+  if (used[Math.min(2, M.half) - 1]) return 'You have used your pause for this half.';
+  return null;
+}
+function showPauseMenu() {
+  const online = !!NET, pz = M && M.pz;
+  const mine = pz && pz.team === myTeam();
+  $('pauseTitle').textContent = !online || pz ? 'PAUSED' : 'MENU';
+  // online: RESUME for the player who paused; BACK TO GAME when the menu was opened without pausing;
+  // nothing to tap while the other player has paused (it carries on by itself)
+  $('resumeBtn').classList.toggle('hidden', !!(online && pz && !mine));
+  $('resumeBtn').textContent = online && !pz ? 'BACK TO GAME' : 'RESUME';
+  $('pauseInfo').innerHTML = !online ? '' : pz ? (mine ? `The game carries on by itself in <b>${Math.ceil(pz.left)}s</b>.` : `<b>${escapeHtml(M.teams[pz.team].name)}</b> paused the game. It carries on in <b>${Math.ceil(pz.left)}s</b>.`) : 'The match is still going.';
+  if ($('pause').classList.contains('hidden')) showScreen('pause');
+}
+$('pauseBtn').addEventListener('click', () => {
+  if (!M) return;
+  if (!NET) { M.paused = true; showPauseMenu(); return; }
+  if (M.pz) { showPauseMenu(); return; }
+  const no = pauseRefusal();
+  if (no) { toast(no); NET.menuOpen = true; showPauseMenu(); return; }
+  if (NET.role === 'host') hostPause(0); else NET.room.send({ t: 'pause' });
+  NET.menuOpen = true;
+});
+$('resumeBtn').addEventListener('click', () => {
+  if (!M) return;
+  if (NET) {
+    if (M.pz && M.pz.team === myTeam()) { if (NET.role === 'host') hostResume(0); else NET.room.send({ t: 'resume' }); }
+    NET.menuOpen = false; hideScreens(); return;
+  }
+  hideScreens(); M.paused = false; lastT = performance.now();
+});
+// host: start or end a pause
+function hostPause(team) {
+  if (!M || M.pz || M.phase !== 'aim' || !M.turn || M.turn.team !== team) return;
+  M.pauseUsed = M.pauseUsed || [[0, 0], [0, 0]];
+  const h = Math.min(2, M.half) - 1;
+  if (M.pauseUsed[team][h]) return;
+  M.pauseUsed[team][h] = 1;
+  M.pz = { team, left: PAUSE_SECS, until: performance.now() + PAUSE_SECS * 1000 };
+  M.paused = true;
+}
+function hostResume(team) {
+  if (!M || !M.pz || M.pz.team !== team) return;
+  M.pz = null; M.paused = false; lastT = performance.now();
+}
+// every frame online: show or hide the pause screen to match the game
+function syncPause() {
+  if (!M || !NET) return;
+  if (M.phase === 'fulltime' || !$('fulltime').classList.contains('hidden') || !$('halftime').classList.contains('hidden')) { M.pz = null; return; }
+  const open = !$('pause').classList.contains('hidden');
+  if (M.pz) { if (!open || !NET.pzShown) { NET.pzShown = true; } showPauseMenu(); }
+  else if (NET.pzShown) { NET.pzShown = false; if (open && !NET.menuOpen) hideScreens(); else if (open) showPauseMenu(); }
+  else if (open) showPauseMenu();
+}
+
+// leaving a match early counts as a 3-0 loss (or the real score, if the other side was already further ahead)
+function forfeitScore(loser) {
+  const w = 1 - loser, sc = M.score;
+  if (sc[w] - sc[loser] < 3) { sc[w] = 3; sc[loser] = 0; }
+  M.so = null; M.forfeit = { loser };
+}
+function endMatchView() {
   $('hud').classList.add('hidden'); $('penUI').classList.add('hidden'); $('call').classList.add('hidden');
   setHudForPenalty(false);
+}
+function goHomeFromMatch() {
+  M = null; selectedId = null;
+  endMatchView();
+  $('rematchBar').classList.add('hidden');
   showScreen('home');
+}
+$('quitBtn').addEventListener('click', () => {
+  if (!M) return;
+  const over = M.phase === 'fulltime';
+  const counts = !over && (NET || (M.cpuTeam != null && ACC.me));
+  $('laText').textContent = counts ? `It counts as a 3-0 ${NET ? 'win for ' + M.teams[1 - myTeam()].name : 'loss'}.` : '';
+  $('leaveAsk').classList.remove('hidden');
 });
+$('laStay').addEventListener('click', () => $('leaveAsk').classList.add('hidden'));
+$('laGo').addEventListener('click', () => {
+  $('leaveAsk').classList.add('hidden');
+  if (!M) return;
+  if (M.phase === 'fulltime') { netLeave(); goHomeFromMatch(); return; }
+  if (NET && NET.role === 'host') {
+    // the host leaves: save the forfeit, show the friend the result, then go
+    forfeitScore(0); M.phase = 'fulltime'; endMatchView();
+    showResults(); hostSendScreen('fulltime');
+    NET.room.send({ t: 'forfeit', loser: 0 });
+    const was = NET; setTimeout(() => { if (NET === was) netLeave(); }, 600);
+    goHomeFromMatch();
+    return;
+  }
+  if (NET) { NET.room.send({ t: 'forfeit', loser: 1 }); const was = NET; setTimeout(() => { if (NET === was) netLeave(); }, 400); goHomeFromMatch(); return; }
+  if (M.cpuTeam != null && ACC.me && !M.saved) {
+    // against the computer: a 3-0 loss on your record
+    const human = 1 - M.cpuTeam; forfeitScore(human); M.saved = true;
+    saveCpuMatch({ level: M.level, mode: M.mode === 'shootout' ? 'shootout' : 'match', myGoals: M.score[human], cpuGoals: M.score[M.cpuTeam], myPens: null, cpuPens: null, forfeit: true }).then(refreshMe).catch(() => {});
+  }
+  goHomeFromMatch();
+});
+// host: the friend left during the match, so the host wins
+function hostForfeitWin(note) {
+  if (!M || M.phase === 'fulltime') return;
+  forfeitScore(1); M.phase = 'fulltime'; M.pz = null; M.paused = false; endMatchView();
+  showResults(); showScreen('fulltime');
+  toast(note || `${M.teams[1].name} left the match. You win 3-0.`);
+}
+// friend's phone: the host left without a result reaching us
+function guestForfeitWin(note) {
+  if (!M) return;
+  M.pz = null; M.paused = false;
+  forfeitScore(0); M.phase = 'fulltime'; endMatchView();
+  showResults(); showScreen('fulltime');
+  $('ftSaved').textContent = 'The other player left the match.';
+  toast(note || `${M.teams[0].name} left the match. You win 3-0.`);
+}
 $('pauseSettings').addEventListener('click', () => openSettings('pause'));
 let settingsReturn = 'home';
 function openSettings(from) {
@@ -1947,6 +2088,7 @@ function updateHud() {
 // ---------- main loop ----------
 function update(dt) {
   if (M && NET && NET.role === 'guest') { guestUpdate(dt); return; }
+  if (M && NET && M.pz) { M.pz.left = Math.max(0, (M.pz.until - performance.now()) / 1000); if (M.pz.left <= 0) { M.pz = null; M.paused = false; lastT = performance.now(); } return; }
   if (!M || M.paused) return;
   if (M.drawVote) drawVoteTick(dt);
   const ph = M.phase;
@@ -2021,6 +2163,7 @@ function frame(now) {
   lastT = now;
   update(dt);
   syncLever();
+  syncPause();
   if (M && NET && NET.role === 'host') hostTick(now);
   if (M) {
     if (M.pen && (M.phase === 'penalty' || M.phase === 'call')) {
@@ -2083,7 +2226,7 @@ $('onCreate').addEventListener('click', () => {
   netLeave();
   const code = makeCode();
   NET = { role: 'host', code, peers: 1, guestName: null, lastState: '', lastSend: 0, lastRest: '', lastRestAt: 0, k: 0 };
-  NET.room = openRoom(code, 'host', hostMsg, n => { NET && (NET.peers = n); if (NET && n < 2 && M && NET.guestName) peerLeft(); });
+  NET.room = openRoom(code, 'host', hostMsg, n => { if (NET && (NET.guestName || n >= 2)) peersChanged(n); else if (NET) NET.peers = n; });
   $('onCreateBox').classList.add('hidden'); $('onCodeBox').classList.remove('hidden');
   $('onCodeBig').textContent = code;
   $('onShare').href = 'https://wa.me/?text=' + encodeURIComponent(`Play me at Counters FC! Open ${location.origin} , tap Online Play, then Join with code ${code}`);
@@ -2097,7 +2240,7 @@ $('onJoin').addEventListener('click', () => {
   netLeave();
   const name = ($('onName').value || 'Away Stars').trim().slice(0, 20);
   NET = { role: 'guest', code, joined: false, sim: null, restTarget: null, lastState: null };
-  NET.room = openRoom(code, 'guest', guestMsg, n => { if (!NET) return; NET.peers = n; if (n >= 2 && !NET.joined) { NET.joined = true; NET.room.send({ t: 'join', name: ACC.me ? ACC.me.game_name : name, uid: ACC.me ? ACC.me.id : null, avatar: ACC.me ? ACC.me.avatar : null }); } if (n < 2 && M && NET.joined) peerLeft(); });
+  NET.room = openRoom(code, 'guest', guestMsg, n => { if (!NET) return; NET.peers = n; if (n >= 2 && !NET.joined) { NET.joined = true; NET.room.send({ t: 'join', name: ACC.me ? ACC.me.game_name : name, uid: ACC.me ? ACC.me.id : null, avatar: ACC.me ? ACC.me.avatar : null }); } if (NET.joined) peersChanged(n); });
   netStatus('Looking for the match...', '');
   setTimeout(() => { if (NET && NET.role === 'guest' && !NET.lobby && !M) netStatus('No match found with that code yet. Check the code, and that your friend has created the match.', 'bad'); }, 9000);
 });
@@ -2109,13 +2252,36 @@ function netLeave() {
   $('netBadge').classList.add('hidden');
   $('onCreateBox').classList.remove('hidden'); $('onCodeBox').classList.add('hidden');
 }
-function peerLeft() {
-  if (!M) { netStatus('Your friend left.', 'bad'); return; }
-  const was = NET;
-  queueCall('OPPONENT LEFT', 'The match has ended', 'red');
-  if (M.phase !== 'call') runCalls(() => {});
-  setTimeout(() => { if (NET === was) { netLeave(); M = null; $('hud').classList.add('hidden'); $('penUI').classList.add('hidden'); $('call').classList.add('hidden'); setHudForPenalty(false); showScreen('home'); } }, 2500);
+// the other player is gone: in the lobby just say so; in a match they lose 3-0
+function lobbyLeft() {
+  if (!NET) return;
+  if (NET.role === 'host') {
+    NET.guestName = null; NET.guestUid = null; NET.guestReady = false;
+    showScreen('online'); netStatus('Your friend left. Share the code again to play someone else.', 'bad');
+    $('onCreateBox').classList.add('hidden'); $('onCodeBox').classList.remove('hidden');
+  } else { netLeave(); showScreen('online'); netStatus('The match was closed by the other player.', 'bad'); }
 }
+function peerLeft() {
+  if (!NET) return;
+  if (!M) { lobbyLeft(); return; }
+  if (M.phase === 'fulltime' || !$('fulltime').classList.contains('hidden')) {
+    // after the final whistle: nothing to decide, just no rematch
+    $('rematchBar').classList.add('hidden');
+    toast('The other player has left.');
+    return;
+  }
+  if (NET.role === 'host') hostForfeitWin();
+  else guestForfeitWin();
+}
+// a dropped connection gets 30 seconds to come back before it counts as leaving
+function peersChanged(n) {
+  if (!NET) return;
+  NET.peers = n;
+  if (!M || M.phase === 'fulltime') { if (n < 2 && !M && (NET.role === 'guest' ? NET.joined : NET.guestName)) lobbyLeft(); return; }
+  if (n < 2 && !NET.dropAt) { NET.dropAt = performance.now(); toast('Connection lost. Waiting up to 30 seconds for the other player...'); }
+  if (n >= 2 && NET.dropAt) { NET.dropAt = 0; toast('Reconnected.'); if (NET.role === 'guest') NET.room.send({ t: 'sync' }); }
+}
+setInterval(() => { if (NET && NET.dropAt && performance.now() - NET.dropAt > 30000) { NET.dropAt = 0; peerLeft(); } }, 1000);
 
 // ---------- host side ----------
 function hostMsg(m) {
@@ -2149,6 +2315,9 @@ function hostMsg(m) {
     return;
   }
   if (m.t === 'sync') { NET.lastRest = ''; NET.lastState = ''; NET.lastRestAt = 0; NET.lastSend = 0; return; }
+  if (m.t === 'pause') { hostPause(1); return; }
+  if (m.t === 'resume') { hostResume(1); return; }
+  if (m.t === 'forfeit') { if (M) hostForfeitWin(); else lobbyLeft(); return; }
   if (!M) return;
   if (m.t === 'press' && M.phase === 'aim' && M.turn && M.turn.team === 1) {
     const b = M.engine.byId(m.id);
@@ -2197,6 +2366,7 @@ function hostTick(now) {
 }
 
 function hostState() {
+  const pzs = M.pz ? { tm: M.pz.team, l: Math.ceil(M.pz.left) } : null;
   const p = M.pen, sp = M.sp;
   const callOn = !$('call').classList.contains('hidden');
   let pen = null;
@@ -2215,7 +2385,8 @@ function hostState() {
     rm: M.engine.bodies.filter(b => b.removed).map(b => b.id), yl: M.engine.bodies.filter(b => b.yellow).map(b => b.id),
     pen, sp: sp ? { st: sp.stage, att: sp.att, def: sp.def, tk: sp.takerId, x0: sp.x0, sgn: sp.sgn, side: sp.side, picks: sp.picks, tm: Math.ceil(sp.timer) } : null,
     sel: M.turn && M.turn.team === 0 ? selectedId : null,
-    dvt: M.drawVote ? $('drawVotes').textContent : ''
+    dvt: M.drawVote ? $('drawVotes').textContent : '',
+    pz: pzs, pu: M.pauseUsed || [[0, 0], [0, 0]]
   };
 }
 // send a results screen (half time, draw choice, full time) to the friend's phone
@@ -2229,6 +2400,7 @@ function hostSendScreen(id) {
 // ---------- guest side ----------
 function guestMsg(m) {
   if (!NET || !m) return;
+  if (m.t === 'forfeit') { if (!M) lobbyLeft(); else NET.hostForfeited = true; return; }   // the full-time screen follows (or already came)
   if (m.t === 'leave') { peerLeft(); return; }
   if (m.t === 'saved') { refreshMe(); return; }
   if (m.t === 'rematch') { NET.rm = Array.isArray(m.rm) ? [!!m.rm[0], !!m.rm[1]] : NET.rm; showRematch(); return; }
@@ -2251,6 +2423,7 @@ function guestMsg(m) {
   else if (m.t === 'st') guestApplyState(m.s);
   else if (m.t === 'screen' && ['halftime', 'fulltime', 'draw'].includes(m.id)) {
     $(m.id).innerHTML = safeHTML(m.html);
+    if (m.id !== 'draw' && M) { M.pz = null; M.paused = false; NET.pzShown = false; NET.menuOpen = false; }
     if (m.id === 'fulltime') { const pa = $('playAgain'); if (pa) pa.classList.add('hidden'); if (NET.xpText) $('ftXp').innerHTML = NET.xpText; showRematch(); }
     $('hud').classList.add('hidden');
     showScreen(m.id);
@@ -2289,6 +2462,9 @@ function guestApplyState(s) {
   }
   if (s.ph !== 'aim') NET.waiting = false;
   for (const b of M.engine.bodies) { b.removed = s.rm.includes(b.id); b.yellow = s.yl.includes(b.id); }
+  M.pz = s.pz && (s.pz.tm === 0 || s.pz.tm === 1) ? { team: s.pz.tm, left: +s.pz.l || 0, until: performance.now() + (+s.pz.l || 0) * 1000 } : null;
+  M.paused = !!M.pz;
+  if (Array.isArray(s.pu)) M.pauseUsed = s.pu;
   // pop-ups
   const ck = s.call ? s.call.ti + '|' + s.call.tx : '';
   if (ck !== NET.callKey) {
@@ -2432,6 +2608,7 @@ function guestUpdate(dt) {
     if (far < 0.3) { E.importState(t); NET.restTarget = null; }
   }
   if (M.pen && M.pen.stage === 'anim') M.pen.t = Math.min(1, (M.pen.t || 0) + dt / 0.9);
+  if (M.pz) { M.pz.left = Math.max(0, (M.pz.until - performance.now()) / 1000); return; }
   if (M.turn && M.phase === 'aim') M.turn.timer = Math.max(0, M.turn.timer - dt);
 }
 
@@ -2607,6 +2784,7 @@ window.__cfc = {
   screenAt(x, z) { return renderer.screenOf({ x, z }); },
   netFixes() { return NET ? NET.fixes || 0 : null; },
   netRole() { return NET ? NET.role : null; },
+  hasArrow() { return selectedId != null && !!aim; },
   netWaiting() { return !!(NET && NET.waiting); },
   goalKick(team) { const gk = setupGoalKick(team, false); goalKickTurn(team, gk, 1); }
 };

@@ -123,6 +123,8 @@ export const HELP = [
   <li><b>Stadium and weather:</b> Day, Night, Harmattan or Rain.</li>
   <li><b>Team colours and formation.</b> The match preview shows your lineup, and you can change the formation there.</li>
 </ul>
+<h3>Leaving early</h3>
+<p>Against the computer, leaving a match before full time counts as a <b>3-0 loss</b> on your record (when you are logged in).</p>
 <h3>When it ends level</h3>
 <p>You choose a <b>penalty shootout</b> or <b>end as a draw</b>. Online, both players vote. If you disagree, a short countdown picks one at random.</p>`
   },
@@ -146,6 +148,19 @@ export const HELP = [
 <ul>
   <li>Your own press starts moving on your phone at once. Both phones always end each move in exactly the same places.</li>
   <li>If your connection drops for a moment or you switch apps, the game catches up by itself when you come back.</li>
+</ul>
+<h3>Pausing</h3>
+<ul>
+  <li>You can pause only <b>on your own turn</b>, and only <b>once in each half</b> (two pauses in a match).</li>
+  <li>A pause lasts up to <b>20 seconds</b>. Tap RESUME to carry on sooner, or the game carries on by itself.</li>
+  <li>Your turn clock stands still during the pause and continues from where it stopped.</li>
+  <li>When the other player pauses, you see a countdown until play carries on.</li>
+</ul>
+<h3>Leaving a match</h3>
+<ul>
+  <li>Either player can leave at any time: from the match preview with <b>Leave</b>, or during play from the pause button, then <b>Leave match</b>.</li>
+  <li>Leaving during a match is a <b>forfeit</b>: the other player wins <b>3-0</b> (or by the real score if they were already further ahead), and it is saved to both records.</li>
+  <li>If a connection drops, the game waits up to <b>30 seconds</b> for that player to come back before it counts as leaving.</li>
 </ul>
 <h3>After the match</h3>
 <ul>
@@ -210,7 +225,7 @@ export const HELP = [
   <li><b>Show aim line</b> and <b>Vibrate on press</b>.</li>
   <li><b>Sound effects</b> volume and <b>Crowd noise</b>.</li>
 </ul>
-<p>Open Settings from the gear on the front page, or from the pause menu during a match.</p>
+<p>Open Settings from the gear on the front page, or from the pause button during a match.</p>
 <h3>Tips</h3>
 <ul>
   <li>Hit the ball first. Touching an opponent first is a foul.</li>

@@ -1,6 +1,6 @@
 // Counters FC: lets the installed app open fast and play offline (against the computer or two on one phone).
 // Always tries the internet first, so players get every update straight away; the saved copy is only used offline.
-const CACHE = 'cfc-v3';
+const CACHE = 'cfc-v4';
 const CORE = ["/", "/index.html", "/css/style.css", "/favicon.svg", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/js/account.js","/js/ai-worker.js","/js/ai.js","/js/audio.js","/js/avatars.js","/js/designs.js", "/js/help.js","/js/engine.js","/js/main.js","/js/names.js","/js/net.js","/js/penalty.js","/js/render.js","/js/vendor/supabase.js"];
 
 self.addEventListener('install', e => {
